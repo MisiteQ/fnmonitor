@@ -1359,9 +1359,22 @@ class UpsPoller(threading.Thread):
             interval = 5
             try:
                 cfg = ups_load(self.data_dir)
-                interval = max(3, min(60, int(cfg.get("poll_interval") or 5)))
+                raw_interval = cfg.get("poll_interval")
+                try:
+                    interval = max(3, min(60, int(raw_interval) if raw_interval is not None else 5))
+                except (TypeError, ValueError):
+                    # 非法值（如 "5s"、空串）回退到默认 5s，避免 except 吞掉后
+                    # 整个轮询固定 5s、用户改间隔无效
+                    print("[fnmonitor] UPS poll_interval 配置非法 %r，按 5s 使用" % (raw_interval,))
+                    interval = 5
                 if not cfg.get("enabled"):
                     self._publish_off()
+                    # 运行中被禁用：self 线程即将退出，把全局 _UPS_POLLER 清掉，
+                    # 避免 ups_latest() 拿到一个已经死掉的线程对象、界面残留旧快照。
+                    # 下次 ups_poller_ensure() 会重新起新线程。
+                    global _UPS_POLLER
+                    if _UPS_POLLER is self:
+                        _UPS_POLLER = None
                     return
                 self._tick(cfg)
             except Exception as e:

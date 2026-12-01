@@ -552,6 +552,8 @@ class MultiSourcePoller:
             except Exception:
                 continue
             new_cursor = since
+            new_cursor_prev = since
+            handler_errors = 0
             for row in rows:
                 # cursor_mode="now" 的轮询器（分享过期 / 音乐删除）游标不是行内字段
                 if sp.cursor_mode != "now":
@@ -561,8 +563,17 @@ class MultiSourcePoller:
                         pass
                 try:
                     result = sp.handler(row)
-                except Exception:
-                    result = None
+                except Exception as e:
+                    # handler 崩溃说明这条记录/解析逻辑有问题：不能推进游标过这条记录，
+                    # 否则后续同类事件会永久丢失且无日志可查。
+                    # 这里只把"最后成功处理到的游标"保留，崩溃行及其之后的留给下一轮重试。
+                    handler_errors += 1
+                    if handler_errors <= 3:
+                        print("[MultiSourcePoller] %s handler 解析失败：%s（游标停在上一条成功位置）"
+                              % (sp.label, e))
+                    new_cursor = new_cursor_prev
+                    break
+                new_cursor_prev = new_cursor
                 if result is None:
                     continue
                 event_type, event_data = result

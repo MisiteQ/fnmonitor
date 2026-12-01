@@ -188,6 +188,17 @@ class MonitorRuntime:
         self._push_thread = threading.Thread(target=self._push_loop, name="MonitorPush", daemon=True)
         self._push_thread.start()
 
+    @staticmethod
+    def _safe_int(value, default: int, minimum: int = 0) -> int:
+        """容错解析配置里的数字：非法值（如 "5s"、空串、None）退回 default，
+        避免人工写错配置导致 int() 抛异常、整个 runtime 启动崩掉。"""
+        try:
+            v = int(value)
+        except (TypeError, ValueError):
+            print("[fnmonitor][monitor] 配置项 %r 不是合法整数，按 %d 使用" % (value, default))
+            return default
+        return v if v >= minimum else minimum
+
     # ---------- 启动 ----------
     def start(self, cfg: Optional[Dict[str, Any]] = None) -> None:
         """按 cfg 里 enable 的数据源启动所有轮询器。已启动的先 stop 再 start。
@@ -201,7 +212,7 @@ class MonitorRuntime:
         self._agg.configure(self.cfg)
         self._agg.start()
 
-        poll_interval = max(3, int(self.cfg.get("poll_interval") or 5))
+        poll_interval = max(3, self._safe_int(self.cfg.get("poll_interval"), 5))
         monitor_events = self.cfg.get("monitor_events") or []
         # 数据源开关（source_enabled）：关掉的库即使路径有值也不启动轮询器。
         # 缺省 / 旧配置没有这个字段时一律视为启用。
@@ -238,7 +249,7 @@ class MonitorRuntime:
             self.backup = _safe("备份任务库", lambda: BackupDBPoller(
                 db_path=self.cfg["backup_db_path"],
                 cursor_dir=self.cursor_dir,
-                poll_interval=max(5, int(self.cfg.get("backup_poll_interval") or poll_interval)),
+                poll_interval=max(5, self._safe_int(self.cfg.get("backup_poll_interval"), poll_interval)),
                 monitor_events=monitor_events,
                 on_event=self._on_event,
             ))
@@ -246,7 +257,7 @@ class MonitorRuntime:
         # media_photo_music
         self.multi = MultiSourcePoller(
             cursor_dir=self.cursor_dir,
-            poll_interval=max(10, int(self.cfg.get("media_poll_interval") or poll_interval * 2)),
+            poll_interval=max(10, self._safe_int(self.cfg.get("media_poll_interval"), poll_interval * 2)),
             monitor_events=monitor_events,
             on_event=self._on_event,
         )
@@ -286,8 +297,8 @@ class MonitorRuntime:
         # ssh open watch
         if self.cfg.get("enable_ssh_open_watch", True):
             self.ssh_open = _safe("SSH 开启超时", lambda: SshOpenWatch(
-                remind_minutes=max(5, int(self.cfg.get("ssh_open_remind_minutes") or 30)),
-                poll_interval=max(30, int(self.cfg.get("ssh_open_poll_interval") or 120)),
+                remind_minutes=max(5, self._safe_int(self.cfg.get("ssh_open_remind_minutes"), 30)),
+                poll_interval=max(30, self._safe_int(self.cfg.get("ssh_open_poll_interval"), 120)),
                 monitor_events=monitor_events,
                 on_event=self._on_event,
             ))
@@ -295,7 +306,7 @@ class MonitorRuntime:
         # wan ip
         if self.cfg.get("enable_wan_ip", True):
             self.wan_ip = _safe("WAN IP 变更", lambda: WanIpMonitor(
-                poll_interval=max(60, int(self.cfg.get("wan_ip_poll_interval") or 600)),
+                poll_interval=max(60, self._safe_int(self.cfg.get("wan_ip_poll_interval"), 600)),
                 monitor_events=monitor_events,
                 on_event=self._on_event,
             ))
@@ -333,9 +344,24 @@ class MonitorRuntime:
             try:
                 self._push_q.put(None, timeout=0.2)
             except queue.Full:
-                pass
+                # 队列塞满了退出哨兵也塞不进去：直接丢弃积压事件再试一次，
+                # 否则 join 超时后线程仍 alive，下次 start() 因 is_alive() 直接
+                # return，推送线程永久泄漏、队列里的事件永远发不出去
+                try:
+                    while True:
+                        self._push_q.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    self._push_q.put_nowait(None)
+                except queue.Full:
+                    print("[fnmonitor][monitor] 推送线程停止超时，强制丢弃退出信号")
             self._push_thread.join(timeout=3)
             if not self._push_thread.is_alive():
+                self._push_thread = None
+            else:
+                # 仍然没死：置 None 让 _ensure_push_thread() 下次能起新线程，
+                # 旧线程是 daemon 会随进程退出，避免泄漏线程一直滞留
                 self._push_thread = None
 
     @staticmethod

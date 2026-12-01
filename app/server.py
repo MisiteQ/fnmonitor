@@ -1962,6 +1962,7 @@ _DISK_STATE_LOCK = threading.Lock()
 _DISK_STATE_CACHE = {"ts": 0.0, "states": {}}
 _DISK_STATE_TTL = 8.0
 _DISK_PROBE_UNAVAILABLE_TS = 0.0   # smartctl / hdparm 均不可用时长时间退避，不空跑进程
+_DISK_TOOLS_CACHE = {}   # smartctl / hdparm 路径缓存（启动后不变）
 # 挂载点 -> 物理盘名集合（lsblk 解析，含 LVM/dm 多层），60 秒缓存
 _MOUNT_DISK_LOCK = threading.Lock()
 _MOUNT_DISK_CACHE = {"ts": 0.0, "mounts": {}}
@@ -2049,16 +2050,23 @@ def _probe_disk_power_state(name):
     返回 "standby" | "active/idle" | "unknown"。
     """
     global _DISK_PROBE_UNAVAILABLE_TS
+    # smartctl / hdparm 路径在一次启动内不会变：每盘每轮都 shutil.which()
+    # 是冗余系统调用（14 盘 × 2 次 = 28 次/轮），缓存一次即可
+    if "SMARTCTL" not in _DISK_TOOLS_CACHE:
+        _DISK_TOOLS_CACHE["SMARTCTL"] = shutil.which("smartctl")
+        _DISK_TOOLS_CACHE["HDPARM"] = shutil.which("hdparm")
+    smartctl_bin = _DISK_TOOLS_CACHE.get("SMARTCTL")
+    hdparm_bin = _DISK_TOOLS_CACHE.get("HDPARM")
     dev = "/dev/" + name
-    if shutil.which("smartctl"):
-        out, rc = run_cmd(["smartctl", "-n", "standby", "-i", dev], timeout=4)
+    if smartctl_bin:
+        out, rc = run_cmd([smartctl_bin, "-n", "standby", "-i", dev], timeout=4)
         up = (out or "").upper()
         if "STANDBY" in up or "SLEEP" in up:
             return "standby"
         if rc == 0 and ("ACTIVE" in up or "IDLE" in up or "MODEL" in up or "SERIAL" in up):
             return "active/idle"
-    if shutil.which("hdparm"):
-        out, rc = run_cmd(["hdparm", "-C", dev], timeout=3)
+    if hdparm_bin:
+        out, rc = run_cmd([hdparm_bin, "-C", dev], timeout=3)
         low = (out or "").lower()
         if rc == 0 and ("standby" in low or "sleeping" in low):
             return "standby"
@@ -2104,10 +2112,25 @@ def _probe_all_disk_states(now):
     global _DISK_PROBE_UNAVAILABLE_TS
     states = {}
     if is_linux() and now - _DISK_PROBE_UNAVAILABLE_TS > 300:
-        for name in _whole_disks():
-            states[name] = _probe_disk_power_state(name)
+        names = _whole_disks()
+        if len(names) <= 1:
+            # 单盘直接串行，不必起线程池
+            for name in names:
+                states[name] = _probe_disk_power_state(name)
+        else:
+            # 多盘并发探测：串行 fork N 个子进程在 14 盘配置下要 3~6s，
+            # 并发后总时长 ≈ 单盘耗时（4s 超时上限）而不是 N 倍
+            from concurrent.futures import ThreadPoolExecutor
+            try:
+                with ThreadPoolExecutor(max_workers=min(8, max(2, len(names)))) as pool:
+                    for name, result in zip(names, pool.map(_probe_disk_power_state, names)):
+                        states[name] = result
+            except Exception:
+                # 线程池失败退回串行兜底
+                for name in names:
+                    states.setdefault(name, _probe_disk_power_state(name))
         if states and all(v == "unknown" for v in states.values()) \
-                and not shutil.which("smartctl") and not shutil.which("hdparm"):
+                and not _DISK_TOOLS_CACHE.get("SMARTCTL") and not _DISK_TOOLS_CACHE.get("HDPARM"):
             _DISK_PROBE_UNAVAILABLE_TS = now
     with _DISK_STATE_LOCK:
         _DISK_STATE_CACHE["states"] = states
@@ -2876,7 +2899,10 @@ def collect_gpu():
                         uevent_path = os.path.join(devdir, "uevent")
                         if not os.path.exists(uevent_path):
                             continue
-                        data = open(uevent_path).read()
+                        # with 显式关闭句柄：原来裸 open() 靠外层大 except 兜底，
+                        # 正常路径不关闭，每轮 GPU 采集泄漏 fd（NAS 上长期跑会耗光文件句柄）
+                        with open(uevent_path) as fh:
+                            data = fh.read()
                         mm = re.search(r"PCI_SLOT_NAME=(\S+)", data)
                         if not mm:
                             continue
@@ -2886,8 +2912,10 @@ def collect_gpu():
                         used_path = os.path.join(devdir, "mem_info_vram_used")
                         total_path = os.path.join(devdir, "mem_info_vram_total")
                         if os.path.exists(used_path) and os.path.exists(total_path):
-                            mem_used = int(open(used_path).read().strip())
-                            mem_total = int(open(total_path).read().strip())
+                            with open(used_path) as fh:
+                                mem_used = int(fh.read().strip())
+                            with open(total_path) as fh:
+                                mem_total = int(fh.read().strip())
                             if mem_total > 0:
                                 mem_pct = round(mem_used / mem_total * 100, 1)
                         # hwmon 功耗：遍历该设备下所有 hwmon，读 power*_input / power*_average
@@ -2900,7 +2928,8 @@ def collect_gpu():
                                 for f in sorted(os.listdir(hw_path)):
                                     if re.match(r"^power\d+_(input|average)$", f):
                                         try:
-                                            val = int(open(os.path.join(hw_path, f)).read().strip())
+                                            with open(os.path.join(hw_path, f)) as fh:
+                                                val = int(fh.read().strip())
                                             if val > 0:
                                                 power_w = round(val / 1e6, 2)  # µW → W
                                                 break
@@ -3877,7 +3906,8 @@ def smart_detail_cached(dev):
 # 注意 ECC 计数（scsi_ecc）不参与判定：它是 32 位计数器会回绕，只反映读过多少数据。
 DISK_SCAN_PRESETS_H = (6, 12, 24, 72, 168)   # 与 sashealth 自动快照档位一致
 DISK_SCAN_GROWTH_CRIT = 10                   # 一次巡检内缺陷增长到这个数就判故障
-DISK_SCAN_LOG_KEEP_OK = 7 * 86400            # 巡检流水：「未见异常」保留 7 天；有变化的永久保留
+DISK_SCAN_LOG_KEEP_OK = 7 * 86400            # 巡检流水：「未见异常」保留 7 天
+DISK_SCAN_LOG_KEEP_CHANGED = 90 * 86400       # 巡检流水：异常行保留 90 天（避免长期坏盘无限累积）
 
 
 def _scan_change_text(items, prev):
@@ -10532,6 +10562,34 @@ def collect_modules(docker_result=None):
     app_ports = _app_center_ports()
     ss_ports = _ss_process_ports()
 
+    # 批量取所有 units 的运行状态：原来对每个已安装模块逐个 fork `systemctl is-active`
+    # （每个 5s 超时），模块多时一屏要几秒。合并成一次 `systemctl show u1 u2 ...`
+    # 读取 ActiveState= 属性，一次子进程拿到全部状态。
+    all_units = []
+    for m in MODULES:
+        all_units.extend(m.get("units", []))
+    unit_active_cache = {}
+    if is_linux() and all_units:
+        try:
+            out, _rc = run_cmd(
+                ["systemctl", "show"] + all_units + ["--property=Id,ActiveState", "--no-pager"],
+                timeout=8,
+            )
+            cur_unit = ""
+            for line in (out or "").splitlines():
+                line = line.strip()
+                if line.startswith("Id="):
+                    cur_unit = line.split("=", 1)[1].strip()
+                elif line.startswith("ActiveState=") and cur_unit:
+                    state = line.split("=", 1)[1].strip()
+                    unit_active_cache[cur_unit] = (state == "active")
+                    cur_unit = ""
+            # 查询里出现过但 show 没解析到的 unit，默认 False（未安装/未运行）
+            for u in all_units:
+                unit_active_cache.setdefault(u, False)
+        except Exception:
+            pass
+
     modules = []
     for m in MODULES:
         installed = _module_installed(m, units, imgs)
@@ -10541,8 +10599,7 @@ def collect_modules(docker_result=None):
             for u in m.get("units", []):
                 if not is_linux():
                     continue
-                _, rc = run_cmd(["systemctl", "is-active", "--quiet", u], timeout=5)
-                if rc == 0:
+                if unit_active_cache.get(u) is True:
                     running = True
                     method = "systemd:%s" % u
                     break
@@ -10720,9 +10777,11 @@ class History:
                                  " VALUES (?,?,?,?)",
                                  (float(ts), int(total or 0), 1 if changed else 0,
                                   str(summary or "")[:2000]))
-                    # 「未见异常」只留 7 天，异常永久保留（手动清理才删）
+                    # 「未见异常」只留 7 天；异常行（changed=1）保留 90 天，避免长期坏盘无限累积
                     conn.execute("DELETE FROM disk_scan_log WHERE changed=0 AND ts<?",
                                  (time.time() - DISK_SCAN_LOG_KEEP_OK,))
+                    conn.execute("DELETE FROM disk_scan_log WHERE changed=1 AND ts<?",
+                                 (time.time() - DISK_SCAN_LOG_KEEP_CHANGED,))
             finally:
                 conn.close()
             return True
@@ -11522,16 +11581,43 @@ class History:
             with conn:
                 for metric in self._distinct_metrics(conn):
                     conn.execute("DELETE FROM metrics WHERE metric=? AND ts<?", (metric, cutoff))
-                # 巡检流水里的「未见异常」只留 7 天（巡检关掉时也要能清），异常永久保留
+                # 巡检流水：「未见异常」只留 7 天；异常行保留 90 天（巡检关掉时也要能清）
                 try:
                     conn.execute("DELETE FROM disk_scan_log WHERE changed=0 AND ts<?",
                                  (time.time() - DISK_SCAN_LOG_KEEP_OK,))
+                    conn.execute("DELETE FROM disk_scan_log WHERE changed=1 AND ts<?",
+                                 (time.time() - DISK_SCAN_LOG_KEEP_CHANGED,))
                 except Exception:
                     pass
         except Exception:
             traceback.print_exc()
         finally:
             conn.close()
+        # 每月一次 VACUUM：DELETE 只是标记空闲页，DB 文件大小只增不缩。
+        # 长期运行后 metrics 表清理掉的空间不还给磁盘，DB 文件会越来越大。
+        # 放在 cleanup 末尾（每小时 cleanup 一次），靠 _last_vacuum 限频到每月一次。
+        self._maybe_vacuum()
+
+    _LAST_VACUUM = 0.0  # 类级上次 VACUUM 时间戳
+
+    def _maybe_vacuum(self):
+        now = time.time()
+        if now - type(self)._LAST_VACUUM < 30 * 86400:
+            return
+        type(self)._LAST_VACUUM = now
+        try:
+            size_before = self.metrics_size()
+            # VACUUM 不能在事务里跑；WAL 模式下也允许
+            conn = sqlite3.connect(self.db_path, timeout=30)
+            try:
+                conn.execute("VACUUM")
+            finally:
+                conn.close()
+            size_after = self.metrics_size()
+            print("[fnmonitor] 定期 VACUUM 完成：%.1f MB → %.1f MB"
+                  % (size_before / 1e6, size_after / 1e6))
+        except Exception as e:
+            print("[fnmonitor] 定期 VACUUM 失败：%s" % str(e)[:160])
 
     def metrics_size(self):
         try:
@@ -11682,17 +11768,22 @@ class Collector(threading.Thread):
         # 有内容；紧接着跑完整采集，盘位状态和温度随后补上。
         try:
             self._tick(bootstrap=True)
-        except Exception:
-            pass
+        except Exception as e:
+            # 之前这里静默吞异常：采集模块抛错会导致循环空转、界面永远显示旧快照且无日志
+            print("[fnmonitor][collector] 首轮快采异常：%s" % str(e)[:200])
         try:
             self._tick()
-        except Exception:
-            pass
+        except Exception as e:
+            print("[fnmonitor][collector] 首轮完整采集异常：%s" % str(e)[:200])
         while not self._stop.wait(self.config.get("interval", 10)):
             try:
                 self._tick()
-            except Exception:
-                pass
+            except Exception as e:
+                # 每轮只记一次：连续异常时按 10 轮记一次，避免日志被同一错误刷屏
+                self._tick_errs = getattr(self, "_tick_errs", 0) + 1
+                if self._tick_errs == 1 or self._tick_errs % 10 == 0:
+                    print("[fnmonitor][collector] 采集循环异常（连续第 %d 次）：%s"
+                          % (self._tick_errs, str(e)[:200]))
 
     def _tick(self, bootstrap=False):
         self._reload_config()
@@ -16726,6 +16817,65 @@ def _cleanup_legacy_app_backup():
         pass
 
 
+class _RotatingStream:
+    """把 stdout/stderr 包一层，按文件大小截断：超过阈值时把当前文件
+    truncate 成只保留尾部 keep_bytes（避免历史日志一夜刷爆磁盘）。
+    仅当底层 fd 确实指向磁盘文件时生效（终端/管道直接透传）。"""
+    MAX_BYTES = 8 * 1024 * 1024     # server.log 超过 8MB 触发截断
+    KEEP_BYTES = 1 * 1024 * 1024    # 截断后保留尾部 1MB（最新的问题现场）
+
+    def __init__(self, raw):
+        self._raw = raw
+        self._fd = None
+        try:
+            self._fd = raw.fileno()
+        except Exception:
+            return
+        # 只对常规文件（磁盘日志）生效，管道/终端不管
+        try:
+            self._is_file = os.path.isfile(raw.name) if hasattr(raw, "name") else False
+        except Exception:
+            self._is_file = False
+
+    def _maybe_rotate(self):
+        if not self._is_file or self._fd is None:
+            return
+        try:
+            size = os.lseek(self._fd, 0, os.SEEK_END)
+            if size <= self.MAX_BYTES:
+                return
+            # 保留尾部 KEEP_BYTES：先读出来、truncate、再写回
+            keep = self.KEEP_BYTES
+            tail_offset = max(0, size - keep)
+            os.lseek(self._fd, tail_offset, os.SEEK_SET)
+            tail = os.read(self._fd, keep)
+            os.ftruncate(self._fd, 0)
+            os.lseek(self._fd, 0, os.SEEK_SET)
+            os.write(self._fd, tail)
+        except Exception:
+            # 任何失败都静默退化为普通写，不影响主流程
+            pass
+
+    def write(self, s):
+        self._maybe_rotate()
+        return self._raw.write(s)
+
+    def flush(self):
+        return self._raw.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+
+def _wrap_log_rotation():
+    """给 stdout/stderr 套一层按大小截断的包装，防 server.log 运行期无限增长。"""
+    try:
+        sys.stdout = _RotatingStream(sys.stdout)
+        sys.stderr = _RotatingStream(sys.stderr)
+    except Exception:
+        pass
+
+
 def main():
     _set_process_name()
     _cleanup_legacy_app_backup()
@@ -16740,6 +16890,10 @@ def main():
             _st.reconfigure(line_buffering=True)
         except Exception:
             pass
+    # 运行期日志轮转：cmd/main 只在启动时把 server.log 轮成 .1，运行期 >> 追加
+    # 无限增长；某个轮询器连续报错（如每 5s 失败一次）一天能刷数百 MB。
+    # 这里把 stdout/stderr 包一层：写到超过阈值就自动 truncate 到当前尾部 1MB。
+    _wrap_log_rotation()
 
     os.makedirs(args.data_dir, exist_ok=True)
     original_dir = args.data_dir

@@ -3,14 +3,14 @@
 # 飞牛监控 fnMonitor
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.42.23-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.42.24-blue">
   <img alt="fnOS" src="https://img.shields.io/badge/fnOS-x86%20%7C%20arm64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-orange">
 </p>
 
 飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（企业微信 / 钉钉 / 飞书 / Bark / PushPlus / 企业微信应用 / Webhook 共 7 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
 
-- 当前版本：**v2.42.23**
+- 当前版本：**v2.42.24**
 - 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）
 - 适用平台：fnOS **x86 + arm64**（最低系统版本 0.9.0）
 - 默认端口：**8777**（可改）
@@ -73,7 +73,7 @@ https://github.com/MisiteQ/FnDepot
 
 ### 方式二：手动安装 FPK
 
-1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 按 NAS 架构下载：`fnmonitor-2.42.23-x86.fpk`（x86 机型）或 `fnmonitor-2.42.23-arm.fpk`（arm64 机型）
+1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 按 NAS 架构下载：`fnmonitor-2.42.24-x86.fpk`（x86 机型）或 `fnmonitor-2.42.24-arm.fpk`（arm64 机型）
 2. 飞牛 OS → **应用中心** → 左下角 **手动安装** → 选择 fpk 文件
 3. 安装后从桌面打开 **飞牛监控**，或直接访问 `http://<NAS_IP>:8777`
 
@@ -173,6 +173,7 @@ fnmonitor 不直接接管 USB，而是只读 fnOS「UPS 电源管理」已经启
 
 | 版本      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v2.42.24 | **🛡 稳定性修复十二项 + ⚡ 性能优化（基于全面代码审查）**<br><br>① **🔇 采集循环异常不再静默吞掉**：界面旧快照有日志可查（首次及每 10 轮记一次）<br>② **🧵 推送线程泄漏修复**：保存配置多次后推送不再失效（队列满时清空积压再重试）<br>③ **📜 日志库首次基线绕过修复**：库暂时不可读时不再全量回放十几万条历史<br>④ **🔢 非法轮询间隔配置不再崩溃**：容错解析全部 poll_interval<br>⑤ **🌐 中文 locale 下 SSH 超时提醒恢复触发**：改用 systemctl Monotonic 时间<br>⑥ **🐳 Docker 事件首条不再丢失**：header 粘的首批 body 正常解析<br>⑦ **🎬 media handler 崩溃后续事件不再永久丢失**：游标停在上一条成功位置<br>⑧ **📂 GPU sysfs 文件句柄不再泄漏**：裸 open 全部改 with<br>⑨ **📝 server.log 运行期自动截断**：超 8MB 保留尾部 1MB（防无限增长）<br>⑩ **💾 metrics DB 每月 VACUUM**：清理的空间归还磁盘，文件不再只增不缩<br>⑪ **🗂 disk_scan 异常行保留 90 天**：长期坏盘不再无限累积<br>⑫ **⚡ 性能优化**：smartctl/hdparm 路径启动时缓存一次；多盘电源探测改线程池并发（14 盘从 3~6s 降到约单盘耗时）；模块状态合并一次 systemctl show；日志库表结构列映射缓存（不再每 5s 重跑 PRAGMA） |
 | v2.42.23 | **🌀 风扇检测修复 + 显卡自动检测去重（Issue #46 / #36）**<br><br>① **🌀 风扇检测修复**：读不到风扇时自动探测 ITE IT87xx / Nuvoton NCT 温控芯片并尝试加载 it87 / nct6775 内核驱动（含 force_id）；ARM 无转速回读时降级读取 PWM 档位/占空比；新增设置项「自动加载风扇驱动」（默认开启）<br>② **🎮 显卡自动检测去重修复**：修复型号名超长导致「自动检测填充」重复添加、型号名混入 PCI 槽位号的问题 |
 | v2.42.22 | **🐛 修复 nginx 配置轮询改写死循环（Issue #45）**（感谢 [@jimboo7339](https://github.com/jimboo7339) 反馈）<br><br>① **🔍 根因**：v2.42.20 新增的 `_start_fnos_relay_patch()` 每 50ms 改写 `/usr/trim/nginx/conf/conf.d/trimcon.conf` 并 `kill -HUP` nginx master，fnOS watchdog 每约 1 秒重建 conf.d，形成「改写 → 还原 → 再改写 + reload」死循环，nginx 每秒被强制 reload 多次，error.log 每秒十余条 aborting，CPU 温度持续升高<br>② **🛠 修复**：删除该后台线程及 main() 中的调用，不再读写 fnOS 系统 nginx 配置；统一网关 `/app/fnmonitor` 通路与其他功能保持不变 |
 | v2.42.21 | **🎮 独立显卡功耗三级回退（Issue #36 续）**（感谢 [@junyi5d](https://github.com/junyi5d) 持续反馈）<br><br>① **🔁 补全 util×TDP 估算中间路径**：collect_gpu() 读不到动态功耗（NVIDIA 老卡/AMD 某些驱动不开放 power.draw / hwmon）时，不再直接回退固定 TDP 值；现改为按 `TDP × (util% × 0.7 + 0.1)` 估算——GPU 0% 利用率也有 10% TDP 空闲底座，满载接近 TDP，比固定 TDP 准得多<br>② **🔍 新增 _match_gpu_tdp() 名称模糊匹配**：支持「RTX 4090 ↔ NVIDIA GeForce RTX 4090」双向包含，用户写简称也能对位到正确的 TDP<br>③ **⚡ power_gpus_total_dynamic() 复用 self._last_gpu 缓存**：每次功耗采样不再重复 spawn nvidia-smi，直接拿已有的 GPU 列表做功耗估算 |

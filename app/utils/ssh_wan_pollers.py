@@ -125,7 +125,6 @@ class SshJournalPoller:
                     ["journalctl", "-f", "-o", "short-iso", "ssh.service"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    text=True,
                     bufsize=1,
                 )
             except Exception:
@@ -133,9 +132,13 @@ class SshJournalPoller:
                 return
             self._proc = proc
             try:
-                for line in proc.stdout:  # type: ignore[union-attr]
+                # 强制按 UTF-8 按行解码：GBK locale 下 journald 的中文输出会被 locale 解码
+                # 成乱码，导致中文关键词匹配失效（ssh 登录事件识别不到）
+                assert proc.stdout is not None
+                for raw in iter(proc.stdout.readline, b""):
                     if not self.running:
                         break
+                    line = raw.decode("utf-8", errors="replace")
                     result = self._parse_line(line.strip())
                     if result is None:
                         continue
@@ -211,28 +214,62 @@ class SshOpenWatch:
         self._notified_ssh_open: float = 0  # 上次通知时间，避免刷屏
 
     def _ssh_active(self) -> Optional[float]:
-        """返回 ssh.service 已启动的秒数（None 表示 SSH 未运行或无法判断）。"""
+        """返回 ssh.service 已启动的秒数（None 表示 SSH 未运行或无法判断）。
+        用一次 systemctl show 同时取 ActiveState 和 ActiveEnterTimestamp，
+        避免每 120s 串行 fork 两次子进程。"""
         try:
             proc = subprocess.run(
-                ["systemctl", "is-active", "ssh.service"],
+                ["systemctl", "show", "ssh.service",
+                 "--property=ActiveState,ActiveEnterTimestampMonotonic,ActiveEnterTimestamp"],
                 capture_output=True, text=True, timeout=3.0,
             )
             if proc.returncode != 0:
                 return None
-            # 取 ActiveEnterTimestamp
-            proc2 = subprocess.run(
-                ["systemctl", "show", "ssh.service", "--property=ActiveEnterTimestamp", "--value"],
-                capture_output=True, text=True, timeout=3.0,
-            )
-            val = (proc2.stdout or "").strip()
+            props: Dict[str, str] = {}
+            for line in (proc.stdout or "").splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    props[k.strip()] = v.strip()
+            if props.get("ActiveState") not in ("active", "activating"):
+                return None
+            # 优先用 Monotonic 时间（毫秒）：不依赖 locale、不受英文星期/UTC 缩写影响
+            mono = props.get("ActiveEnterTimestampMonotonic") or ""
+            if mono.isdigit() and int(mono) > 0:
+                try:
+                    with open("/proc/uptime", "r") as f:
+                        uptime = float(f.read().split()[0])
+                    boot_secs = uptime - (int(mono) / 1000.0)
+                    if boot_secs >= 0:
+                        return boot_secs
+                except Exception:
+                    pass
+            # 回退：解析 ActiveEnterTimestamp 文本（兼容中英文 locale）
+            val = props.get("ActiveEnterTimestamp") or ""
             if not val:
                 return None
-            # 格式：Thu 2025-01-15 12:30:00 UTC
-            try:
-                dt = datetime.strptime(val, "%a %Y-%m-%d %H:%M:%S %Z")
-                return (datetime.now() - dt).total_seconds()
-            except Exception:
+            dt = self._parse_systemctl_ts(val)
+            if dt is None:
                 return None
+            return (datetime.now() - dt).total_seconds()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _parse_systemctl_ts(val: str) -> Optional[datetime]:
+        """解析 systemctl 的 ActiveEnterTimestamp 文本。
+        原生格式 "Thu 2025-01-15 12:30:00 UTC" 依赖英文星期和时区缩写；
+        中文 locale 下星期/月份被本地化，strptime 直接失败。
+        做法：先剥掉星期前缀，再宽松解析 "YYYY-MM-DD HH:MM:SS" 核心。"""
+        s = (val or "").strip()
+        # 匹配 "2025-01-15 12:30:00" 核心（前面可能是 "Thu" / "周四" 等任意本地化词）
+        m = re.search(r"(\d{4}-\d{2}-\d{2})\s+(\d{2}):(\d{2}):(\d{2})", s)
+        if not m:
+            return None
+        try:
+            return datetime.strptime(
+                f"{m.group(1)} {m.group(2)}:{m.group(3)}:{m.group(4)}",
+                "%Y-%m-%d %H:%M:%S",
+            )
         except Exception:
             return None
 

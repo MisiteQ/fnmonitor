@@ -100,14 +100,28 @@ DB_EVENT_ID_TO_TYPE: Dict[str, str] = {
 
 
 def _logtime_to_str(logtime: Any) -> str:
-    """10 位 Unix 时间戳 → YYYY-MM-DD HH:MM:SS（运行机器本地时区）。"""
+    """Unix 时间戳 → YYYY-MM-DD HH:MM:SS（运行机器本地时区）。
+    兼容秒级（10 位）/毫秒级（13 位）/纯字符串日期，解析不出时退回当前时间。"""
     try:
-        ts = int(logtime)
+        ts = float(logtime)
+    except (ValueError, TypeError):
+        # 已经是 "2026-12-01 12:00:00" 这类字符串日期：直接取前段显示
+        s = str(logtime).strip()
+        if len(s) >= 19 and s[4] == "-":
+            return s[:19]
+        return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # 毫秒级时间戳（13 位以上）换算回秒级
+    if ts > 1e12:
+        ts /= 1000.0
+    # 明显非法的时间（如 0、未来过远、1970 前）退回当前时间，避免显示 1970 年
+    if ts <= 0 or ts > 4102444800:  # 4102444800 = 2100-01-01
+        return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
         if _TZ is not None:
             dt = datetime.fromtimestamp(ts, tz=_TZ)
             return dt.strftime("%Y-%m-%d %H:%M:%S")
         return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
-    except (ValueError, TypeError, OSError):
+    except (ValueError, OSError):
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -176,6 +190,10 @@ class DBLogPoller:
         self._last_cursor = 0
         # 连接失败时的退避
         self._consecutive_errors = 0
+        # 表结构列映射缓存：fnOS 一天内表结构不变，避免每 5s 重跑一次 PRAGMA
+        self._col_map: Optional[Dict[str, str]] = None
+        # 基线是否已确认建立：防止库暂时不可读 _max_id() 返回 0 时误把历史全量回放
+        self._baseline_ready = False
 
     # ---------- 游标 ----------
     def _read_cursor(self) -> int:
@@ -216,20 +234,27 @@ class DBLogPoller:
         except Exception:
             return 0
 
+    def _resolve_col_map(self, conn: sqlite3.Connection) -> Dict[str, str]:
+        """解析 log 表列名并缓存。表结构在 fnOS 上长期不变，缓存避免每 5s 重跑 PRAGMA。"""
+        if self._col_map is not None:
+            return self._col_map
+        # 注意 PRAGMA table_info 的列是 (cid, name, type, ...)，列名在 [1] 而不是 [0]
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(log)").fetchall()]
+        col_map: Dict[str, str] = {}
+        lower_cols = {c.lower(): c for c in cols}
+        for want in ("id", "serviceId", "uid", "uname", "logtime", "loglevel", "eventId", "parameter", "category"):
+            actual = lower_cols.get(want.lower())
+            if actual:
+                col_map[want] = actual
+        self._col_map = col_map
+        return col_map
+
     def _fetch_new(self, since_id: int) -> List[Dict[str, Any]]:
         """拉取所有 id > since_id 的记录，按 id 升序。"""
         conn = self._connect()
         conn.row_factory = sqlite3.Row
         try:
-            # 先看表结构列名（不同 fnOS 版本可能略有差异）
-            # 注意 PRAGMA table_info 的列是 (cid, name, type, ...)，列名在 [1] 而不是 [0]
-            cols = [r[1] for r in conn.execute("PRAGMA table_info(log)").fetchall()]
-            col_map: Dict[str, str] = {}
-            lower_cols = {c.lower(): c for c in cols}
-            for want in ("id", "serviceId", "uid", "uname", "logtime", "loglevel", "eventId", "parameter", "category"):
-                actual = lower_cols.get(want.lower())
-                if actual:
-                    col_map[want] = actual
+            col_map = self._resolve_col_map(conn)
             if "id" not in col_map:
                 # 没有 log 表或没有 id 列：跳过
                 return []
@@ -281,14 +306,19 @@ class DBLogPoller:
             return
         cursor = self._read_cursor()
         try:
-            if cursor <= 0:
+            if cursor <= 0 and not self._baseline_ready:
                 # 首次基线：从未成功轮询过（修复前 _fetch_new 一直报错），
                 # 直接推到当前最大 id，避免把十几万条历史日志一次性全推出去
                 mid = self._max_id()
                 if mid > 0:
                     self._write_cursor(mid)
+                    self._baseline_ready = True
                     print("[DBLogPoller] 首次基线建立，从 id=%d 开始（不回放历史日志）" % mid)
                     return
+                # mid==0 通常是库暂时锁定/不可读，不建立基线、也不回放历史，
+                # 等下一轮再试；否则 cursor=0 会把库里全部历史日志当新事件推出去
+                print("[DBLogPoller] 首次基线尚未就绪（库暂时不可读？），本轮跳过等下轮重试")
+                return
             rows = self._fetch_new(cursor)
             if rows:
                 new_cursor = self._process_rows(rows)

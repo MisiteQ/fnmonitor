@@ -157,11 +157,16 @@ class DockerEventsPoller:
                         buf += chunk
                         if len(buf) > 8192:
                             break
+                    # header 读完后，buf 里 \r\n\r\n 之后可能已经粘了首批 body 行
+                    # （Docker 经常 header+首个事件一次发回）。把这部分交给 line_buf，
+                    # 否则超 8192 break 时这批 body 被直接丢弃、首条事件永久丢失。
+                    header_end = buf.find(b"\r\n\r\n")
+                    leftover = buf[header_end + 4:] if header_end >= 0 else b""
                     # 读 body 行（Docker events 是 HTTP chunked 或按行）。
                     # 保持 30s 超时：空闲超时后回查 running，保证 stop() 能打断阻塞 recv
                     sock.settimeout(30.0)
                     self._sock = sock
-                    line_buf = b""
+                    line_buf = leftover
                     carry = b""  # JSON 被拆到多行时暂存，拼到下一行重试
                     MAX_CARRY = 65536  # carry 硬上限 64KB，超限直接丢弃重连
                     while self.running:
