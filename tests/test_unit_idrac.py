@@ -450,9 +450,12 @@ class SensorMergeTest(unittest.TestCase):
                 mock.patch.object(srv, "run_cmd", return_value=("", 1)), \
                 mock.patch.object(srv, "_hwmon_fans", return_value=[]), \
                 mock.patch.object(srv, "_ipmi_fans", return_value=[]), \
-                mock.patch.object(srv, "_ibm_acpi_fans", return_value=[]):
+                mock.patch.object(srv, "_ibm_acpi_fans", return_value=[]), \
+                mock.patch.object(srv, "_driver_fans", return_value=[]), \
+                mock.patch.object(srv, "_pwm_fans", return_value=[]):
             s = srv.collect_sensors(None)
         self.assertEqual(s["fans"], [])
+        self.assertEqual(s["fans_pwm"], [])
         self.assertEqual(s["fans_source"], "")
 
 

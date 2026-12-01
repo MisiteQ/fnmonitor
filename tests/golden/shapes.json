@@ -19,6 +19,7 @@
    "disk_scan_notify": "number",
    "disk_standby_protect": "number",
    "ec_fan_probe": "number",
+   "fan_driver_probe": "number",
    "history_interval": "number",
    "interval": "number",
    "listen_port": "number",
@@ -149,6 +150,7 @@
    "disk_scan_notify": "number",
    "disk_standby_protect": "number",
    "ec_fan_probe": "number",
+   "fan_driver_probe": "number",
    "history_interval": "number",
    "interval": "number",
    "monthly_summary_enabled": "number",
@@ -222,6 +224,7 @@
   "sensors": {
    "available": "bool",
    "fans": "list",
+   "fans_pwm": "list",
    "fans_source": "str",
    "temps": "list",
    "volts": "list"

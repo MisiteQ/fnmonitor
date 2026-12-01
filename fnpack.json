@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.22/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.23/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,23 @@
             "is_docker": false,
             "service_port": "8777",
             "releases": {
+                "2.42.23": {
+                    "changelog": "v2.42.23 风扇检测修复与显卡自动检测去重（Issue #46 / #36）<br>① 风扇检测修复：读不到风扇时自动探测 ITE IT87xx / Nuvoton NCT 温控芯片并尝试加载 it87 / nct6775 内核驱动（含 force_id）；ARM 无转速回读时降级读取 PWM 档位/占空比；新增设置项「自动加载风扇驱动」（默认开启）<br>② 显卡自动检测去重修复：修复型号名超长导致「自动检测填充」重复添加、型号名混入 PCI 槽位号的问题",
+                    "updated_at": "2026-12-01T11:01:57+08:00",
+                    "os_min_version": "0.9.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.23/fnmonitor-2.42.23-x86.fpk",
+                            "sha256": "996bcce17e5edc7809e2cf51befdab3bdacf8dba81eace4d48a124c10bcbd151",
+                            "size": 771689
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.23/fnmonitor-2.42.23-arm.fpk",
+                            "sha256": "e4ddd3436969f4566d5cbb9ebae059b5bfef6e36a249768d941700b504bd197d",
+                            "size": 771676
+                        }
+                    }
+                },
                 "2.42.22": {
                     "changelog": "v2.42.22 修复 nginx 配置轮询改写死循环（Issue #45）<br>① 删除 _start_fnos_relay_patch() 后台线程：该线程每 50ms 改写 /usr/trim/nginx/conf/conf.d/trimcon.conf 并 kill -HUP nginx，与 fnOS watchdog 每秒重建 conf.d 形成死循环，导致 nginx 每秒被强制 reload 多次、error.log 大量 aborting、CPU 温度持续飙升<br>② 不再读写 fnOS 系统 nginx 配置，统一网关 /app/fnmonitor 通路与其他功能保持不变",
                     "updated_at": "2026-11-28T16:27:46+08:00",

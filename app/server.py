@@ -121,7 +121,7 @@ UPDATE_REPO = "MisiteQ/fnmonitor"          # GitHub 仓库：在线检查更新 
 UPDATE_CHECK_INTERVAL = 6 * 3600           # 自动更新检查周期（6 小时）
 # 下载加速：直连 GitHub 下载域在国内常不可达，失败后自动依次尝试公共加速镜像
 GH_MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/", "https://gh.llkk.cc/"]
-DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "traffic_exclude_bridge": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "url", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0}
+DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "traffic_exclude_bridge": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "url", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}
 # 提醒阈值（v2.18.0 新增）：前端「设置 → 提醒阈值」写入 ui.json 的 thresholds 字段，
 # 界面着色 / 趋势阈值线 / 首页结论与健康报告共用同一口径。键 → (默认值, 最小, 最大)
 THRESHOLD_SPEC = {
@@ -681,8 +681,8 @@ VIRT_IFACE_PREFIXES = ("docker", "veth", "br-", "virbr", "tun", "tap", "vnet", "
 # 运行期开关（采集线程按 config 刷新）：standby_protect=休眠硬盘保护，
 # 开启后容量 statvfs / SMART / 温度 / 历史库写入 / 应用目录扫描等磁盘访问
 # 对已 STANDBY 的硬盘一律跳过或走缓存，避免周期性轮询把机械硬盘唤醒
-RUNTIME = {"standby_protect": True, "ec_fan_probe": False, "interval": 10,
-           "collect_procs": True}
+RUNTIME = {"standby_protect": True, "ec_fan_probe": False, "fan_driver_probe": True,
+           "interval": 10, "collect_procs": True}
 # 巡检结果的内存副本：dev → 与 smart_detail 同形状的 dict。
 # 60 秒采集循环与详情面板都从这里取，避免反复跑 smartctl（真正的读盘只发生在后台巡检线程）。
 _DISK_HEALTH_MEM = {}
@@ -2325,9 +2325,12 @@ def _gpu_ident_list_uncached():
         m = re.search(r"\[([0-9a-f]{4}):([0-9a-f]{4})\]", line)
         if m:
             vendor = m.group(1).lower()
-        rest = line.split(":", 1)[1] if ":" in line else line
-        name = re.sub(r"\s*\[[0-9a-f]{4}:[0-9a-f]{4}\]", "", rest).strip()
-        pci = line.split()[0] if line.split() else ""
+        parts = line.split(None, 1)
+        pci = parts[0] if parts else ""
+        rest = parts[1] if len(parts) > 1 else line
+        # 去掉 class 描述 + class id 前缀（如 "Display controller [0380]: "），再去掉 vendor:device [xxxx:xxxx]
+        name = re.sub(r"^.*?:\s*", "", rest, count=1)
+        name = re.sub(r"\s*\[[0-9a-f]{4}:[0-9a-f]{4}\]", "", name).strip()
         # type 判断：核显 vs 独显
         nlow = name.lower()
         if vendor == "10de":
@@ -3004,7 +3007,8 @@ def collect_sensors(idr=None):
     Dell 服务器把风扇交给 iDRAC 管，内核 hwmon 里一个通道都没有，
     所以本机永远是「未检测到风扇」；带外读数才是唯一来源。
     """
-    data = {"temps": [], "fans": [], "volts": [], "available": False, "fans_source": ""}
+    data = {"temps": [], "fans": [], "volts": [], "available": False, "fans_source": "",
+            "fans_pwm": []}
     # ---- 带外（iDRAC）：先记下来，稍后并进风扇列表 ----
     bmc_fans, bmc_temps = [], []
     if idr and idr.get("ok"):
@@ -3160,6 +3164,23 @@ def collect_sensors(idr=None):
         for bf in bmc_fans:
             merged_fans.append({"name": bf["name"], "rpm": int(bf["rpm"])})
     if not merged_fans:
+        # 内核驱动兜底：探测 SuperIO 芯片（ITE IT87xx / Nuvoton NCT）→ modprobe
+        # 对应驱动 → 重读 hwmon。解决 fnOS 精简内核默认不加载 it87/nct6775 导致
+        # 的「有芯片却读不到风扇」（如 EVO 4 N150 版的 IT8613E）。开关 fan_driver_probe。
+        try:
+            drv_fans = _driver_fans()
+        except Exception:
+            drv_fans = []
+        for df in drv_fans:
+            key = (str(df.get("chip", "")).lower(), str(df.get("num", "")))
+            if key in seen_fans:
+                continue
+            seen_fans.add(key)
+            merged_fans.append({"name": df.get("name") or ("风扇 " + str(df.get("num", ""))),
+                                "rpm": int(df.get("rpm") or 0)})
+        if drv_fans:
+            fan_src.append("hwmon")
+    if not merged_fans:
         sources = [("ipmi", _ipmi_fans), ("ibm-acpi", _ibm_acpi_fans)]
         if RUNTIME.get("ec_fan_probe"):
             sources.append(("ec-hwm", _ec_hwm_fans))
@@ -3177,6 +3198,17 @@ def collect_sensors(idr=None):
                     continue
                 seen_fans.add(key)
                 merged_fans.append({"name": ef["name"], "rpm": int(ef["rpm"])})
+    # ---- ARM / PWM 降级：仍无任何 RPM 风扇时，读 PWM 档位/占空比（非转速）----
+    # RK3588 等 ARM 机型风扇由 pwm-fan + thermal 框架驱动，可能没有 tach 转速回读。
+    # 此时把 PWM 占空比当作「风扇负载」展示，明确不冒充 RPM。
+    if not merged_fans:
+        try:
+            pwm_fans = _pwm_fans()
+        except Exception:
+            pwm_fans = []
+        if pwm_fans:
+            data["fans_pwm"] = pwm_fans
+            fan_src.append("pwm")
     data["fans"] = merged_fans
     data["fans_source"] = "+".join(fan_src)
     # 带外温度（进风口 / 排风口）并进来；CPU 温度已由 thermal zone 提供，不重复
@@ -3247,6 +3279,208 @@ def _hwmon_fans():
                 "chip": hname, "num": num,
                 "name": hname + " 风扇 " + num, "rpm": rpm,
             })
+    return fans
+
+
+# ---------------------------------------------------------------------------
+# 内核驱动兜底：标准 hwmon / sensors 读不到风扇时，探测 SuperIO 温控芯片型号，
+# 再 modprobe 对应内核驱动（it87 / nct6775，含新芯片所需 force_id）。驱动加载
+# 成功后 /sys/class/hwmon 立即暴露 fan*_input，重读 hwmon 即可得到转速。
+# 典型场景：飞牛 EVO 4（N150 版）温控芯片为 ITE IT8613E，fnOS 精简内核默认
+# 不加载 it87 驱动，故 sysfs 里没有风扇通道。
+# ---------------------------------------------------------------------------
+# SuperIO 芯片探测结果缓存：本进程只探测一次（进入/退出配置模式属轻量只读，
+# 但重复探测无意义）。chip 为空串表示「未识别」或「非 x86」。
+_SUPERIO_STATE = {"probed": False, "chip": ""}
+# 已尝试加载过的驱动，避免每轮采集重复 modprobe
+_FAN_DRIVER_TRIED = set()
+
+
+def _superio_detect():
+    """只读探测 SuperIO 温控芯片型号（ITE IT87xx / Nuvoton NCT 系列）。
+
+    通过 /dev/port 进入 SuperIO 配置模式读芯片 ID（不读写任何传感器寄存器），
+    读完立即退出配置模式。识别成功返回 "IT8613" / "NCT6775" 这类型号串，
+    失败返回 ""。探测逻辑取自 lm-sensors 公开的进入/退出序列。
+    """
+    if _SUPERIO_STATE["probed"]:
+        return _SUPERIO_STATE["chip"]
+    _SUPERIO_STATE["probed"] = True
+    chip = ""
+    if not is_linux() or not os.path.exists("/dev/port"):
+        return chip
+    try:
+        fh = open("/dev/port", "r+b", buffering=0)
+    except Exception:
+        return chip
+    try:
+        def rb(port):
+            fh.seek(port)
+            b = fh.read(1)
+            return b[0] if b else 0
+
+        def wb(port, val):
+            fh.seek(port)
+            fh.write(bytes([val & 0xFF]))
+
+        for base in (0x2E, 0x4E):
+            chip = _probe_superio_base(rb, wb, base)
+            if chip:
+                break
+    finally:
+        try:
+            fh.close()
+        except Exception:
+            pass
+    _SUPERIO_STATE["chip"] = chip
+    return chip
+
+
+def _probe_superio_base(rb, wb, base):
+    """在给定基址（0x2E / 0x4E）探测 ITE / Nuvoton SuperIO 芯片型号。"""
+    # ITE IT87 系列进入序列：0x87 0x01 0x55 0x55；chip id 在寄存器 0x20(高)/0x21(低)
+    wb(base, 0x87)
+    wb(base, 0x01)
+    wb(base, 0x55)
+    wb(base, 0x55)
+    wb(base, 0x20)
+    hi = rb(base + 1)
+    wb(base, 0x21)
+    lo = rb(base + 1)
+    wb(base, 0x02)
+    wb(base + 1, 0x02)          # ITE 退出配置模式
+    cid = (hi << 8) | lo
+    if hi in (0x85, 0x86, 0x87) and 0x8500 <= cid <= 0x87FF:
+        return "IT%04X" % cid
+    # Nuvoton NCT 系列进入序列：0x87 0x87；chip id 在寄存器 0x20(高)/0x21(低)
+    wb(base, 0x87)
+    wb(base, 0x87)
+    wb(base, 0x20)
+    hi = rb(base + 1)
+    wb(base, 0x21)
+    lo = rb(base + 1)
+    wb(base, 0xAA)              # Nuvoton 退出配置模式
+    nid = (hi << 8) | lo
+    if hi in (0xC3, 0xC5, 0xD4):
+        return "NCT%04X" % nid
+    return ""
+
+
+def _fan_driver_for(chip):
+    """芯片型号 → (内核驱动名, force_id)。未知/不支持时返回 None。
+
+    ITE 老芯片（IT87xx）驱动原生识别，不带 force_id；新芯片（IT86xx 等）驱动
+    默认不识别，需 force_id 显式指定。Nuvoton NCT 全系列由 nct6775 驱动统一支持。
+    """
+    if not chip:
+        return None
+    c = chip.upper()
+    if c.startswith("IT"):
+        hex_id = c[2:6]
+        # 需要 force_id 的新芯片（it87 默认不识别）
+        force = hex_id in ("8613", "8620", "8622", "8625", "8628", "8603",
+                           "8655", "8665", "8686", "8688", "8689", "8790")
+        return ("it87", ("0x" + hex_id) if force else None)
+    if c.startswith("NCT"):
+        return ("nct6775", None)
+    return None
+
+
+def _try_load_fan_driver(chip):
+    """按探测到的芯片型号 modprobe 内核驱动，返回是否成功。"""
+    m = _fan_driver_for(chip)
+    if not m:
+        return False
+    driver, force_id = m
+    if driver in _FAN_DRIVER_TRIED:
+        return False
+    _FAN_DRIVER_TRIED.add(driver)
+    if not shutil.which("modprobe"):
+        return False
+    cmd = ["modprobe", driver]
+    if force_id:
+        cmd.append("force_id=%s" % force_id)
+    _, rc = run_cmd(cmd, timeout=20)
+    return rc == 0
+
+
+def _driver_fans():
+    """内核驱动兜底：探测 SuperIO 芯片 → modprobe 驱动 → 重读 hwmon 风扇。
+
+    仅在用户开启 fan_driver_probe（默认开启）时执行；结果由 _hwmon_fans 返回，
+    与标准 hwmon 同源同形，去重字段 (chip, num) 天然对齐。
+    """
+    if not RUNTIME.get("fan_driver_probe", True):
+        return []
+    chip = _superio_detect()
+    if not chip:
+        return []
+    _try_load_fan_driver(chip)
+    return _hwmon_fans()
+
+
+def _pwm_fans():
+    """ARM / PWM 风扇降级：读不到 RPM 时，读 PWM 档位/占空比（非转速）。
+
+    RK3588 等 ARM 机型风扇由 pwm-fan 设备树 + thermal 框架驱动，只有 PWM 占空比，
+    不一定有 tach 转速回读。优先读 thermal cooling_device 的 cur_state/max_state
+    档位，兜底读 hwmon 的 pwmN（0-255）。返回 [{"name","pwm"}]，pwm 为 0-100。
+    """
+    fans = []
+    tbase = "/sys/class/thermal"
+    if is_linux() and os.path.isdir(tbase):
+        try:
+            entries = sorted(os.listdir(tbase))
+        except Exception:
+            entries = []
+        for name in entries:
+            if not name.startswith("cooling_device"):
+                continue
+            d = os.path.join(tbase, name)
+            ctype = read_text(os.path.join(d, "type")).strip().lower()
+            if "fan" not in ctype:
+                continue
+            mx = read_int_file(os.path.join(d, "max_state"))
+            if mx <= 0:
+                continue
+            cur = read_int_file(os.path.join(d, "cur_state"))
+            fans.append({"name": "风扇 (PWM)", "pwm": round(cur / mx * 100),
+                         "chip": "pwm", "num": re.sub(r"\D", "", name)})
+    if not fans:
+        fans = _hwmon_pwm()
+    return fans
+
+
+def _hwmon_pwm():
+    """读 /sys/class/hwmon/*/pwmN 占空比（0-255 → 0-100%）。"""
+    fans = []
+    base = "/sys/class/hwmon"
+    if not is_linux() or not os.path.isdir(base):
+        return fans
+    try:
+        hw_list = sorted(os.listdir(base))
+    except Exception:
+        return fans
+    for hw in hw_list:
+        hpath = os.path.join(base, hw)
+        dpath = os.path.join(hpath, "device")
+        entries = set()
+        for d in (hpath, dpath):
+            if os.path.isdir(d):
+                try:
+                    entries.update(os.listdir(d))
+                except Exception:
+                    pass
+        pwm_files = sorted([f for f in entries if re.match(r"^pwm\d+$", f)],
+                           key=lambda x: int(re.sub(r"\D", "", x) or 0))
+        hname = read_text(os.path.join(hpath, "name")).strip() or hw
+        for f in pwm_files:
+            raw = read_int_file(_hwmon_resolve(hpath, dpath, f))
+            if raw <= 0:
+                continue
+            fans.append({"name": hname + " 风扇 " + re.sub(r"\D", "", f),
+                         "pwm": round(raw / 255.0 * 100),
+                         "chip": "hwmon-pwm", "num": re.sub(r"\D", "", f)})
     return fans
 
 
@@ -11465,6 +11699,7 @@ class Collector(threading.Thread):
         # 同步休眠保护开关（配置保存后立即生效，无需重启）
         RUNTIME["standby_protect"] = bool(int(self.config.get("disk_standby_protect", 1) or 0))
         RUNTIME["ec_fan_probe"] = bool(int(self.config.get("ec_fan_probe", 0) or 0))
+        RUNTIME["fan_driver_probe"] = bool(int(self.config.get("fan_driver_probe", 1) or 1))
         now = time.time()
         interval = self.config.get("interval", 10)
         RUNTIME["interval"] = interval
@@ -14951,7 +15186,7 @@ class MonitorApp:
             self._weather_cache = None  # 位置变化后清缓存
         onoff = lambda x: 1 if str(x).lower() in ("1", "true", "on") else 0
         for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "traffic_exclude_bridge",
-                  "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe",
+                  "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe", "fan_driver_probe",
                   "disk_scan_enabled", "disk_scan_notify", "threshold_notify"):
             if k in data:
                 updates[k] = onoff(data[k])
@@ -16199,7 +16434,7 @@ def load_config(data_dir):
                 pass
     # 开关类（在线更新 / 流量 / 休眠保护 / 上月汇总 / 鉴权 / EC 风扇探测 / 硬盘巡检）必须随配置恢复
     for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "traffic_exclude_bridge",
-              "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe",
+              "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe", "fan_driver_probe",
               "disk_scan_enabled", "disk_scan_notify", "threshold_notify"):
         if k in user:
             cfg[k] = onoff(user[k])

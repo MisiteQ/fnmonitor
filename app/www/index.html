@@ -3047,7 +3047,7 @@ inkTo(v, t.sleep ? '' : rampInk(t.v, tRamp(t)));
 }
 const scaleHTML = `<div class="thermo-scale"><span></span><div>${[20, 40, 60, 80, 100].map(v => `<span style="left:${tPos(v)}%">${v}°</span>`).join('')}</div><span></span></div>`;
 const fanName = f => String(f.name || '风扇');
-const NO_FAN = '已适配标准 hwmon、IPMI/BMC、ThinkPad ACPI 与 0xA20 硬件监控邮箱（只读）；仍无数值通常表示该机型固件未向系统开放风扇数据。带 BMC 的主机可安装 ipmitool 后自动识别。';
+const NO_FAN = '已适配标准 hwmon、SuperIO 驱动自动加载（it87 / nct6775）、IPMI/BMC、ThinkPad ACPI、0xA20 硬件监控邮箱与 PWM 档位降级；仍无数值通常表示该机型固件未向系统开放风扇数据，或内核缺少对应驱动模块。带 BMC 的主机可安装 ipmitool 后自动识别。';
 defineModule({
 id: 'thermal', page: 'overview', dc: 'temp', kicker: 'THERMAL', title: '温度与散热', dek: '温度测点、风扇与电压',
 actions: () => detailBtn('temp'),
@@ -3070,14 +3070,15 @@ m.x = collect(body);
 },
 update(o, m) {
 if (!o) return;
-const x = m.x, tl = thermoList(o), td = diskThermo(o), sen = o.sensors || {}, fans = sen.fans || [], volts = sen.volts || [];
+const x = m.x, tl = thermoList(o), td = diskThermo(o), sen = o.sensors || {}, fans = sen.fans || [], pwm = sen.fans_pwm || [], volts = sen.volts || [];
 const s1 = tl.map(t => t.k).join(), s2 = td.map(t => t.k).join();
 if (m.s1 !== s1) { m.s1 = s1; x.tl.innerHTML = tl.length ? thermoRows(tl) : emptyHTML('未读取到 CPU / 主板温度', 'fnOS 默认未安装 lm-sensors，已直读 thermal zone 与 hwmon；虚拟机或容器内通常无法访问硬件传感器。'); }
 if (m.s2 !== s2) { m.s2 = s2; x.td.innerHTML = td.length ? thermoRows(td) : emptyHTML('没有可用的硬盘温度', disksOf(o).length ? '硬盘未提供温度（需要 drivetemp 或 smartctl）' : '未检测到物理硬盘'); }
 updateThermo(x.tl, tl); updateThermo(x.td, td);
-const fsig = fans.map(fanName).join();
-if (m.fsig !== fsig) { m.fsig = fsig; x.fans.innerHTML = fans.length ? fans.map((f, i) => `<div class="fan"><span class="fan-ico"><svg class="i" data-ref="fi${i}"><use href="#i-fan"/></svg></span><div style="flex:1;min-width:0"><div class="sub">${esc(fanName(f))}</div><div class="num"><span data-ref="fv${i}">--</span><span class="unit" style="font-size:12px">RPM</span></div></div></div>`).join('') : emptyHTML('未检测到可读取的风扇传感器', esc(NO_FAN), 'fan'); Object.assign(x, collect(x.fans)); }
-fans.forEach((f, i) => { num(x['fv' + i], f.rpm); if (x['fi' + i]) { x['fi' + i].style.setProperty('--spin', (2400 / Math.max(300, +f.rpm || 300)).toFixed(2) + 's'); x['fi' + i].style.animationPlayState = +f.rpm > 0 ? '' : 'paused'; } });
+const fanItems = fans.length ? fans.map(f => ({ name: fanName(f), value: f.rpm, unit: 'RPM' })) : pwm.map(f => ({ name: fanName(f), value: f.pwm, unit: '%' }));
+const fsig = fanItems.map(f => f.name + f.unit).join();
+if (m.fsig !== fsig) { m.fsig = fsig; x.fans.innerHTML = fanItems.length ? fanItems.map((f, i) => `<div class="fan"><span class="fan-ico"><svg class="i" data-ref="fi${i}"><use href="#i-fan"/></svg></span><div style="flex:1;min-width:0"><div class="sub">${esc(f.name)}</div><div class="num"><span data-ref="fv${i}">--</span><span class="unit" style="font-size:12px">${esc(f.unit)}</span></div></div></div>`).join('') : emptyHTML('未检测到可读取的风扇传感器', esc(NO_FAN), 'fan'); Object.assign(x, collect(x.fans)); }
+fanItems.forEach((f, i) => { num(x['fv' + i], f.value); if (x['fi' + i]) { const rpm = f.unit === 'RPM' ? (+f.value || 0) : 0; x['fi' + i].style.setProperty('--spin', (2400 / Math.max(300, rpm || 300)).toFixed(2) + 's'); x['fi' + i].style.animationPlayState = rpm > 0 ? '' : 'paused'; } });
 x.vw.hidden = !volts.length;
 const vsig = volts.map(v => v.name).join();
 if (m.vsig !== vsig) { m.vsig = vsig; x.volts.innerHTML = volts.slice(0, 8).map((v, i) => `<div class="volt"><div class="eyebrow">${esc(v.name)}</div><div class="num"><span data-ref="vv${i}">--</span><span class="unit" style="font-size:12px">V</span></div></div>`).join(''); Object.assign(x, collect(x.volts)); }
@@ -3758,7 +3759,7 @@ setText(x.c1, tv(ct)); setText(x.c2, tv(mbTemp(o))); setText(x.c3, gT.length ? t
 const list = thermoList(o, true).concat(diskThermo(o)), sig = list.map(t => t.k).join();
 if (x._sig !== sig) { x._sig = sig; x.th.innerHTML = list.length ? thermoRows(list) + scaleHTML : emptyHTML('未读取到任何温度传感器', 'fnOS 默认未安装 lm-sensors，已直读 thermal zone 与 hwmon；虚拟机或容器内通常无法访问硬件传感器。'); }
 updateThermo(x.th, list);
-setHTML(x.fans, (s.fans || []).length ? kvHTML(s.fans.map(f => [esc(fanName(f)), `${F.int(f.rpm)} RPM`]).concat(s.fans_source ? [['数据来源', `<span class="mono">${esc(s.fans_source)}</span>`]] : [])) : `<div class="card pad">${emptyHTML('未检测到可读取的风扇传感器', esc(NO_FAN))}</div>`);
+setHTML(x.fans, (s.fans || []).length ? kvHTML(s.fans.map(f => [esc(fanName(f)), `${F.int(f.rpm)} RPM`]).concat(s.fans_source ? [['数据来源', `<span class="mono">${esc(s.fans_source)}</span>`]] : [])) : (s.fans_pwm || []).length ? kvHTML(s.fans_pwm.map(f => [esc(fanName(f)), `${F.int(f.pwm)} %`]).concat([['数据来源', `<span class="mono">${esc(s.fans_source || 'pwm')}</span>`]])) : `<div class="card pad">${emptyHTML('未检测到可读取的风扇传感器', esc(NO_FAN))}</div>`);
 setHTML(x.volts, (s.volts || []).length ? kvHTML(s.volts.map(v => [esc(v.name), `${F.d2(v.value)} V`])) : `<div class="card pad">${emptyHTML('未读取到电压数据')}</div>`);
 const TN = { cpu: 'CPU', pch: '芯片组', board: '主板', acpi: 'ACPI', disk: '硬盘', gpu: 'GPU' };
 setHTML(x.all, temps.length ? kvHTML(temps.map(t => [`${esc(t.name)} <span class="pill">${esc(TN[t.type] || t.type)}</span>`, `${tv(t.value)}${ok(t.max) ? `<div class="sub">上限 ${F.d1(t.max)} ℃</div>` : ''}`])) : `<div class="card pad">${emptyHTML(s.available ? 'sensors 未返回温度' : '未安装 lm-sensors（sensors 命令不可用）', '已使用 thermal zone / hwmon 直读作为替代')}</div>`);
@@ -5166,13 +5167,20 @@ const r = await API.get('/api/gpu');
 const gpus = (r && r.gpu) || [];
 if (!gpus.length) { toast('未检测到独立显卡', { icon: 'alert' }); return; }
 const arr = list();
+const byName = new Map();
+const blanks = [];
+arr.forEach(a => {
+const k = String(a.name || '').slice(0, 64);
+if (!k) { blanks.push(a); return; }
+const prev = byName.get(k);
+if (!prev || (!prev.watt && a.watt)) byName.set(k, a);
+});
 gpus.forEach(g => {
 if (g && g.type === 'igpu') return;
-const nm = (g && (g.name || g.model || g.product)) || '';
-if (nm && !arr.some(a => a.name === nm)) arr.push({ name: String(nm).slice(0, 64), count: 1, watt: '' });
+const nm = String((g && (g.name || g.model || g.product)) || '').slice(0, 64);
+if (nm && !byName.has(nm)) byName.set(nm, { name: nm, count: 1, watt: '' });
 });
-if (arr.length > 8) arr.length = 8;
-it.set(arr, row);
+it.set(blanks.concat([...byName.values()]).slice(0, 8), row);
 toast('已填充显卡，请填写 TDP 瓦数', { icon: 'check', ms: 3000 });
 } catch (err) { toast('检测失败', { icon: 'alert' }); }
 finally { auto.disabled = false; auto.textContent = '自动检测填充'; }
@@ -5242,6 +5250,7 @@ cfgToggle('monthly_summary_enabled', '上月汇总', { hint: () => `在总览底
 cfgToggle('traffic_exclude_bridge', '排除 Docker 网桥流量', { hint: '不计入虚拟网卡的累计流量', help: '开启后不计入 docker / veth / br- / virbr / tun / tap 等虚拟网卡的累计流量，统计更接近真实的外网用量。' }),
 cfgToggle('disk_standby_protect', '休眠硬盘保护', { hint: '不唤醒已停转的硬盘', help: '开启后跳过休眠硬盘的容量 / SMART / 温度读取，避免把它唤醒；历史在硬盘醒来后补写。关闭则每个周期完整采集，硬盘可能无法进入休眠。' }),
 cfgToggle('ec_fan_probe', '实验性 · EC 风扇读取', { hint: '通过硬件 I/O 端口读取部分商用机（NEC / 联想）风扇转速，默认关闭', help: '仅在标准 hwmon / IPMI 读不到风扇时使用。该方式直接访问主板 EC 端口（只读），个别机型可能不兼容，如出现异常请关闭。' }),
+cfgToggle('fan_driver_probe', '自动加载风扇驱动', { hint: '检测到 ITE / Nuvoton 温控芯片时尝试加载 it87 / nct6775 驱动，默认开启', help: '针对 fnOS 等精简内核默认不加载风扇芯片驱动的机型（如飞牛 EVO 4）。读不到风扇时自动探测主板 SuperIO 芯片并尝试加载对应内核驱动，成功后即可读到转速。需要 root 权限；若内核未内置相应模块则自动跳过，不影响其它功能。' }),
 { k: 'weatherAuto', label: '天气自动定位', type: 'toggle', hint: '按 NAS 公网 IP 估算城市；需要外网', get: () => !(S.cfg && S.cfg.weather_city) && !S.weatherManual, set: (v, row) => { if (v) { S.weatherManual = false; saveCfg({ weather_city: '' }, '已切换为自动定位天气', row).then(() => { syncSettings(); setTimeout(() => Poll.run('weather'), 800); }); } else { S.weatherManual = true; syncSettings(); setTimeout(() => { const i = $('.set-row[data-k="weather_city"] input'); i && i.focus(); }, 60); } } },
 cfgItem('weather_city', '天气位置', 'text', { placeholder: '城市名（如 徐州）或 纬度,经度', showIf: () => !!(S.cfg && S.cfg.weather_city) || !!S.weatherManual, hint: '填城市名，或 纬度,经度（如 34.26,117.18）',
 validate: v => !v ? '请输入城市名或坐标；如需自动定位，请打开上方开关' : v.includes(',') && !/^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/.test(v) ? '坐标格式应为 纬度,经度（如 34.26,117.18）' : v.length > 100 ? '位置太长了' : '',

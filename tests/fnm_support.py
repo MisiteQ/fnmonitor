@@ -68,7 +68,7 @@ def free_port():
 # Keys written to config.json before the server starts: no update checks (network), no disk
 # standby probing, nothing that reaches outside the temp dir.
 TEST_CONFIG = {"update_autocheck": 0, "update_autodownload": 0, "update_autoupdate": 0,
-               "disk_standby_protect": 0, "ec_fan_probe": 0, "open_mode": "url"}
+               "disk_standby_protect": 0, "ec_fan_probe": 0, "fan_driver_probe": 0, "open_mode": "url"}
 
 
 class ServerProcess:

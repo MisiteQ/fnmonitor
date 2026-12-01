@@ -243,7 +243,7 @@ function updateThermo(root, list) {
 }
 const scaleHTML = `<div class="thermo-scale"><span></span><div>${[20, 40, 60, 80, 100].map(v => `<span style="left:${tPos(v)}%">${v}°</span>`).join('')}</div><span></span></div>`;
 const fanName = f => String(f.name || '风扇');
-const NO_FAN = '已适配标准 hwmon、IPMI/BMC、ThinkPad ACPI 与 0xA20 硬件监控邮箱（只读）；仍无数值通常表示该机型固件未向系统开放风扇数据。带 BMC 的主机可安装 ipmitool 后自动识别。';
+const NO_FAN = '已适配标准 hwmon、SuperIO 驱动自动加载（it87 / nct6775）、IPMI/BMC、ThinkPad ACPI、0xA20 硬件监控邮箱与 PWM 档位降级；仍无数值通常表示该机型固件未向系统开放风扇数据，或内核缺少对应驱动模块。带 BMC 的主机可安装 ipmitool 后自动识别。';
 defineModule({
   id: 'thermal', page: 'overview', dc: 'temp', kicker: 'THERMAL', title: '温度与散热', dek: '温度测点、风扇与电压',
   actions: () => detailBtn('temp'),
@@ -266,14 +266,15 @@ defineModule({
   },
   update(o, m) {
     if (!o) return;
-    const x = m.x, tl = thermoList(o), td = diskThermo(o), sen = o.sensors || {}, fans = sen.fans || [], volts = sen.volts || [];
+    const x = m.x, tl = thermoList(o), td = diskThermo(o), sen = o.sensors || {}, fans = sen.fans || [], pwm = sen.fans_pwm || [], volts = sen.volts || [];
     const s1 = tl.map(t => t.k).join(), s2 = td.map(t => t.k).join();
     if (m.s1 !== s1) { m.s1 = s1; x.tl.innerHTML = tl.length ? thermoRows(tl) : emptyHTML('未读取到 CPU / 主板温度', 'fnOS 默认未安装 lm-sensors，已直读 thermal zone 与 hwmon；虚拟机或容器内通常无法访问硬件传感器。'); }
     if (m.s2 !== s2) { m.s2 = s2; x.td.innerHTML = td.length ? thermoRows(td) : emptyHTML('没有可用的硬盘温度', disksOf(o).length ? '硬盘未提供温度（需要 drivetemp 或 smartctl）' : '未检测到物理硬盘'); }
     updateThermo(x.tl, tl); updateThermo(x.td, td);
-    const fsig = fans.map(fanName).join();
-    if (m.fsig !== fsig) { m.fsig = fsig; x.fans.innerHTML = fans.length ? fans.map((f, i) => `<div class="fan"><span class="fan-ico"><svg class="i" data-ref="fi${i}"><use href="#i-fan"/></svg></span><div style="flex:1;min-width:0"><div class="sub">${esc(fanName(f))}</div><div class="num"><span data-ref="fv${i}">--</span><span class="unit" style="font-size:12px">RPM</span></div></div></div>`).join('') : emptyHTML('未检测到可读取的风扇传感器', esc(NO_FAN), 'fan'); Object.assign(x, collect(x.fans)); }
-    fans.forEach((f, i) => { num(x['fv' + i], f.rpm); if (x['fi' + i]) { x['fi' + i].style.setProperty('--spin', (2400 / Math.max(300, +f.rpm || 300)).toFixed(2) + 's'); x['fi' + i].style.animationPlayState = +f.rpm > 0 ? '' : 'paused'; } });
+    const fanItems = fans.length ? fans.map(f => ({ name: fanName(f), value: f.rpm, unit: 'RPM' })) : pwm.map(f => ({ name: fanName(f), value: f.pwm, unit: '%' }));
+    const fsig = fanItems.map(f => f.name + f.unit).join();
+    if (m.fsig !== fsig) { m.fsig = fsig; x.fans.innerHTML = fanItems.length ? fanItems.map((f, i) => `<div class="fan"><span class="fan-ico"><svg class="i" data-ref="fi${i}"><use href="#i-fan"/></svg></span><div style="flex:1;min-width:0"><div class="sub">${esc(f.name)}</div><div class="num"><span data-ref="fv${i}">--</span><span class="unit" style="font-size:12px">${esc(f.unit)}</span></div></div></div>`).join('') : emptyHTML('未检测到可读取的风扇传感器', esc(NO_FAN), 'fan'); Object.assign(x, collect(x.fans)); }
+    fanItems.forEach((f, i) => { num(x['fv' + i], f.value); if (x['fi' + i]) { const rpm = f.unit === 'RPM' ? (+f.value || 0) : 0; x['fi' + i].style.setProperty('--spin', (2400 / Math.max(300, rpm || 300)).toFixed(2) + 's'); x['fi' + i].style.animationPlayState = rpm > 0 ? '' : 'paused'; } });
     x.vw.hidden = !volts.length;
     const vsig = volts.map(v => v.name).join();
     if (m.vsig !== vsig) { m.vsig = vsig; x.volts.innerHTML = volts.slice(0, 8).map((v, i) => `<div class="volt"><div class="eyebrow">${esc(v.name)}</div><div class="num"><span data-ref="vv${i}">--</span><span class="unit" style="font-size:12px">V</span></div></div>`).join(''); Object.assign(x, collect(x.volts)); }

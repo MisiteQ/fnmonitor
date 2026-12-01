@@ -294,7 +294,7 @@ const SHEETS = {
         const list = thermoList(o, true).concat(diskThermo(o)), sig = list.map(t => t.k).join();
         if (x._sig !== sig) { x._sig = sig; x.th.innerHTML = list.length ? thermoRows(list) + scaleHTML : emptyHTML('未读取到任何温度传感器', 'fnOS 默认未安装 lm-sensors，已直读 thermal zone 与 hwmon；虚拟机或容器内通常无法访问硬件传感器。'); }
         updateThermo(x.th, list);
-        setHTML(x.fans, (s.fans || []).length ? kvHTML(s.fans.map(f => [esc(fanName(f)), `${F.int(f.rpm)} RPM`]).concat(s.fans_source ? [['数据来源', `<span class="mono">${esc(s.fans_source)}</span>`]] : [])) : `<div class="card pad">${emptyHTML('未检测到可读取的风扇传感器', esc(NO_FAN))}</div>`);
+        setHTML(x.fans, (s.fans || []).length ? kvHTML(s.fans.map(f => [esc(fanName(f)), `${F.int(f.rpm)} RPM`]).concat(s.fans_source ? [['数据来源', `<span class="mono">${esc(s.fans_source)}</span>`]] : [])) : (s.fans_pwm || []).length ? kvHTML(s.fans_pwm.map(f => [esc(fanName(f)), `${F.int(f.pwm)} %`]).concat([['数据来源', `<span class="mono">${esc(s.fans_source || 'pwm')}</span>`]])) : `<div class="card pad">${emptyHTML('未检测到可读取的风扇传感器', esc(NO_FAN))}</div>`);
         setHTML(x.volts, (s.volts || []).length ? kvHTML(s.volts.map(v => [esc(v.name), `${F.d2(v.value)} V`])) : `<div class="card pad">${emptyHTML('未读取到电压数据')}</div>`);
         const TN = { cpu: 'CPU', pch: '芯片组', board: '主板', acpi: 'ACPI', disk: '硬盘', gpu: 'GPU' };
         setHTML(x.all, temps.length ? kvHTML(temps.map(t => [`${esc(t.name)} <span class="pill">${esc(TN[t.type] || t.type)}</span>`, `${tv(t.value)}${ok(t.max) ? `<div class="sub">上限 ${F.d1(t.max)} ℃</div>` : ''}`])) : `<div class="card pad">${emptyHTML(s.available ? 'sensors 未返回温度' : '未安装 lm-sensors（sensors 命令不可用）', '已使用 thermal zone / hwmon 直读作为替代')}</div>`);

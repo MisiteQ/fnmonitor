@@ -261,14 +261,22 @@ function gpuSpec(it, row) {
         const gpus = (r && r.gpu) || [];
         if (!gpus.length) { toast('未检测到独立显卡', { icon: 'alert' }); return; }
         const arr = list();
-        gpus.forEach(g => {
-          // 过滤核显，只加独立显卡（nvidia / amd / hybrid 独显芯）
-          if (g && g.type === 'igpu') return;
-          const nm = (g && (g.name || g.model || g.product)) || '';
-          if (nm && !arr.some(a => a.name === nm)) arr.push({ name: String(nm).slice(0, 64), count: 1, watt: '' });
+        // 按 name（截断后）去重已有清单：合并重复项，保留有 watt 的条目
+        const byName = new Map();
+        const blanks = [];
+        arr.forEach(a => {
+          const k = String(a.name || '').slice(0, 64);
+          if (!k) { blanks.push(a); return; }
+          const prev = byName.get(k);
+          if (!prev || (!prev.watt && a.watt)) byName.set(k, a);
         });
-        if (arr.length > 8) arr.length = 8;
-        it.set(arr, row);
+        // 添加检测到的独立显卡（过滤核显），name 截断后去重
+        gpus.forEach(g => {
+          if (g && g.type === 'igpu') return;
+          const nm = String((g && (g.name || g.model || g.product)) || '').slice(0, 64);
+          if (nm && !byName.has(nm)) byName.set(nm, { name: nm, count: 1, watt: '' });
+        });
+        it.set(blanks.concat([...byName.values()]).slice(0, 8), row);
         toast('已填充显卡，请填写 TDP 瓦数', { icon: 'check', ms: 3000 });
       } catch (err) { toast('检测失败', { icon: 'alert' }); }
       finally { auto.disabled = false; auto.textContent = '自动检测填充'; }
@@ -341,6 +349,7 @@ const SET_SCHEMA = [
     cfgToggle('traffic_exclude_bridge', '排除 Docker 网桥流量', { hint: '不计入虚拟网卡的累计流量', help: '开启后不计入 docker / veth / br- / virbr / tun / tap 等虚拟网卡的累计流量，统计更接近真实的外网用量。' }),
     cfgToggle('disk_standby_protect', '休眠硬盘保护', { hint: '不唤醒已停转的硬盘', help: '开启后跳过休眠硬盘的容量 / SMART / 温度读取，避免把它唤醒；历史在硬盘醒来后补写。关闭则每个周期完整采集，硬盘可能无法进入休眠。' }),
     cfgToggle('ec_fan_probe', '实验性 · EC 风扇读取', { hint: '通过硬件 I/O 端口读取部分商用机（NEC / 联想）风扇转速，默认关闭', help: '仅在标准 hwmon / IPMI 读不到风扇时使用。该方式直接访问主板 EC 端口（只读），个别机型可能不兼容，如出现异常请关闭。' }),
+    cfgToggle('fan_driver_probe', '自动加载风扇驱动', { hint: '检测到 ITE / Nuvoton 温控芯片时尝试加载 it87 / nct6775 驱动，默认开启', help: '针对 fnOS 等精简内核默认不加载风扇芯片驱动的机型（如飞牛 EVO 4）。读不到风扇时自动探测主板 SuperIO 芯片并尝试加载对应内核驱动，成功后即可读到转速。需要 root 权限；若内核未内置相应模块则自动跳过，不影响其它功能。' }),
     { k: 'weatherAuto', label: '天气自动定位', type: 'toggle', hint: '按 NAS 公网 IP 估算城市；需要外网', get: () => !(S.cfg && S.cfg.weather_city) && !S.weatherManual, set: (v, row) => { if (v) { S.weatherManual = false; saveCfg({ weather_city: '' }, '已切换为自动定位天气', row).then(() => { syncSettings(); setTimeout(() => Poll.run('weather'), 800); }); } else { S.weatherManual = true; syncSettings(); setTimeout(() => { const i = $('.set-row[data-k="weather_city"] input'); i && i.focus(); }, 60); } } },
     cfgItem('weather_city', '天气位置', 'text', { placeholder: '城市名（如 徐州）或 纬度,经度', showIf: () => !!(S.cfg && S.cfg.weather_city) || !!S.weatherManual, hint: '填城市名，或 纬度,经度（如 34.26,117.18）',
       validate: v => !v ? '请输入城市名或坐标；如需自动定位，请打开上方开关' : v.includes(',') && !/^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/.test(v) ? '坐标格式应为 纬度,经度（如 34.26,117.18）' : v.length > 100 ? '位置太长了' : '',
