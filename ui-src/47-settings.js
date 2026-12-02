@@ -227,7 +227,7 @@ function gpuSpec(it, row) {
         <input class="textfield mono" type="number" min="0" max="1000" step="1" value="${isFinite(+d.watt) ? d.watt : ''}" data-f="watt" aria-label="TDP 功耗" style="width:5.5em">
         <span class="faint">W</span>
         <button class="btn ghost pp-del" type="button" data-del="${i}" aria-label="删除">${ic('x')}</button>
-      </div>`).join('') + `<div class="pp-foot"><button class="btn ghost" type="button" data-add>+ 添加显卡</button><button class="btn ghost" type="button" data-auto>自动检测填充</button><span class="faint">${arr.length ? `显卡合计 ${total(arr).toFixed(1)} W` : '跑 AI 的独显是电费大头，按型号填 TDP 瓦数'}</span></div>`;
+      </div>`).join('') + `<div class="pp-foot"><button class="btn ghost" type="button" data-add>+ 添加显卡</button><button class="btn ghost" type="button" data-auto>自动检测填充</button><button class="btn ghost" type="button" data-refresh title="强制重新枚举 PCI 显卡（默认缓存 1 小时）">重新检测</button><span class="faint">${arr.length ? `显卡合计 ${total(arr).toFixed(1)} W` : '跑 AI 的独显是电费大头，按型号填 TDP 瓦数'}</span></div>`;
   };
   el.addEventListener('change', e => {
     const inp = e.target.closest('[data-f]'); if (!inp) return;
@@ -252,6 +252,18 @@ function gpuSpec(it, row) {
       if (arr.length >= 8) { toast('最多 8 条', { icon: 'alert' }); return; }
       arr.push({ name: '', count: 1, watt: '' });
       it.set(arr, row); return;
+    }
+    const refresh = e.target.closest('[data-refresh]');
+    if (refresh) {
+      refresh.disabled = true; refresh.textContent = '重检中…';
+      try {
+        // 强制刷新 _GPU_IDENT_CACHE，下次「自动检测填充」就能看到最新显卡
+        await API.get('/api/gpu?refresh=1');
+        toast('显卡缓存已刷新，现在可点「自动检测填充」', { icon: 'ok' });
+      } catch (err) {
+        toast('刷新失败：' + (err && err.message || err), { icon: 'alert' });
+      } finally { refresh.disabled = false; refresh.textContent = '重新检测'; }
+      return;
     }
     const auto = e.target.closest('[data-auto]');
     if (auto) {
@@ -1755,5 +1767,19 @@ function focusSetting(k) {
   go('settings');
   setTimeout(() => { const r = $(`.set-row[data-k="${k}"]`); if (!r) return; if (r.hidden) { S.weatherManual = true; syncSettings(); } r.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'center' }); flashRow(r); const i = r.querySelector('input'); i && i.focus({ preventScroll: true }); }, 80);
 }
-function focusGroup(g) { go('settings'); setTimeout(() => { const el = $('#set-' + g); el && el.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); }, 80); }
+function focusGroup(g) {
+  go('settings');
+  // sheet 浮层关闭后页面布局要重新计算，smooth 滚动若立刻触发会因为目标位置还未
+  // 稳定而滚到奇怪位置（issue #36：点「去设置」按钮跳转还是在首页）。
+  // 等两帧 + 等待 sheet 关闭过渡结束，再定位；找不到目标时也不静默。
+  setTimeout(() => {
+    requestAnimationFrame(() => {
+      const el = $('#set-' + g);
+      if (!el) { console.warn('[focusGroup] 未找到分组 #set-' + g); return; }
+      el.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
+      // 高亮左侧导航对应项
+      $$('#setNav a').forEach(a => a.classList.toggle('on', a.dataset.g === g));
+    });
+  }, 200);
+}
 

@@ -241,8 +241,11 @@ def power_disks_total(config):
 # ---------------------------------------------------------------------------
 def sanitize_power_gpus(raw):
     """校验 / 清洗独立显卡功耗清单：型号 / 数量 / 瓦数可部分未填（占位），最多保留 8 条。
-    空 watt 按 0 计，空 name 允许保留占位。"""
+    空 watt 按 0 计，空 name 允许保留占位。保存时按 name 二次去重（issue #36：
+    「自动检测填充」重复添加问题复现，根因是填充前已存在同名条目）：同名条目保留
+    第一条 watt > 0 的（用户手动配置），后续合并数量。"""
     out = []
+    seen = {}  # name -> out 索引
     for it in (raw if isinstance(raw, list) else []):
         if not isinstance(it, dict):
             continue
@@ -259,6 +262,19 @@ def sanitize_power_gpus(raw):
             watt = 0.0
         cnt = max(1, min(cnt, 64))
         watt = round(max(0.0, min(1000.0, watt)), 1) if math.isfinite(watt) else 0.0
+        # 同名合并：保留 watt 更大的那条，数量累加
+        if name and name in seen:
+            idx = seen[name]
+            existing = out[idx]
+            # 优先保留有 TDP 的条目；另一条的数量并入
+            if existing["watt"] <= 0 and watt > 0:
+                cnt += existing["count"]
+                out[idx] = {"name": name, "count": cnt, "watt": watt}
+            else:
+                existing["count"] += cnt
+            continue
+        if name:
+            seen[name] = len(out)
         out.append({"name": name, "count": cnt, "watt": watt})
         if len(out) >= 8:
             break
@@ -3193,9 +3209,6 @@ def collect_sensors(idr=None):
         for bf in bmc_fans:
             merged_fans.append({"name": bf["name"], "rpm": int(bf["rpm"])})
     if not merged_fans:
-        # 内核驱动兜底：探测 SuperIO 芯片（ITE IT87xx / Nuvoton NCT）→ modprobe
-        # 对应驱动 → 重读 hwmon。解决 fnOS 精简内核默认不加载 it87/nct6775 导致
-        # 的「有芯片却读不到风扇」（如 EVO 4 N150 版的 IT8613E）。开关 fan_driver_probe。
         try:
             drv_fans = _driver_fans()
         except Exception:
@@ -3209,6 +3222,22 @@ def collect_sensors(idr=None):
                                 "rpm": int(df.get("rpm") or 0)})
         if drv_fans:
             fan_src.append("hwmon")
+    # ACPI EC 路径（飞牛 EVO 4 N150 等 OEM 整机）：在 SuperIO 之后、IPMI 之前尝试
+    # SuperIO 走 /dev/port，ACPI EC 走 sysfs，互不冲突，读到就用
+    if not merged_fans:
+        try:
+            ec_fans = _acpi_ec_fans()
+        except Exception:
+            ec_fans = []
+        for ef in ec_fans:
+            key = (str(ef.get("chip", "")).lower(), str(ef.get("num", "")))
+            if key in seen_fans:
+                continue
+            seen_fans.add(key)
+            merged_fans.append({"name": ef.get("name") or ("风扇 " + str(ef.get("num", ""))),
+                                "rpm": int(ef.get("rpm") or 0)})
+        if ec_fans:
+            fan_src.append("acpi-ec")
     if not merged_fans:
         sources = [("ipmi", _ipmi_fans), ("ibm-acpi", _ibm_acpi_fans)]
         if RUNTIME.get("ec_fan_probe"):
@@ -3320,9 +3349,13 @@ def _hwmon_fans():
 # ---------------------------------------------------------------------------
 # SuperIO 芯片探测结果缓存：本进程只探测一次（进入/退出配置模式属轻量只读，
 # 但重复探测无意义）。chip 为空串表示「未识别」或「非 x86」。
-_SUPERIO_STATE = {"probed": False, "chip": ""}
-# 已尝试加载过的驱动，避免每轮采集重复 modprobe
-_FAN_DRIVER_TRIED = set()
+# 失败状态带 TTL：首次 open /dev/port 失败（容器 / 权限不足）时，过 5 分钟重试一次，
+# 避免用户升级后第一次没探测到就永久放弃（issue #46：EVO 4 N150 开关开了但仍读不到）。
+_SUPERIO_STATE = {"probed": False, "chip": "", "fail_ts": 0.0}
+_SUPERIO_FAIL_TTL = 300.0  # 5 分钟后允许重新探测
+# 已尝试加载过的驱动，避免每轮采集重复 modprobe。失败的也带 TTL：权限不足 /
+# 内核未编译此驱动时，下次启动用户可能已经给了权限或升级了内核，应该重试。
+_FAN_DRIVER_TRIED = {}  # driver -> 上次尝试时间戳
 
 
 def _superio_detect():
@@ -3332,15 +3365,23 @@ def _superio_detect():
     读完立即退出配置模式。识别成功返回 "IT8613" / "NCT6775" 这类型号串，
     失败返回 ""。探测逻辑取自 lm-sensors 公开的进入/退出序列。
     """
-    if _SUPERIO_STATE["probed"]:
+    # 已成功识别：永久缓存（硬件型号运行期不变）
+    if _SUPERIO_STATE["probed"] and _SUPERIO_STATE["chip"]:
         return _SUPERIO_STATE["chip"]
+    # 探测失败：带 TTL 重试（避免首次 /dev/port 不可读就永久放弃）
+    if _SUPERIO_STATE["probed"]:
+        if time.time() - _SUPERIO_STATE["fail_ts"] < _SUPERIO_FAIL_TTL:
+            return ""
+        _SUPERIO_STATE["probed"] = False  # 允许重试
     _SUPERIO_STATE["probed"] = True
     chip = ""
     if not is_linux() or not os.path.exists("/dev/port"):
+        _SUPERIO_STATE["fail_ts"] = time.time()
         return chip
     try:
         fh = open("/dev/port", "r+b", buffering=0)
     except Exception:
+        _SUPERIO_STATE["fail_ts"] = time.time()
         return chip
     try:
         def rb(port):
@@ -3362,6 +3403,8 @@ def _superio_detect():
         except Exception:
             pass
     _SUPERIO_STATE["chip"] = chip
+    if not chip:
+        _SUPERIO_STATE["fail_ts"] = time.time()
     return chip
 
 
@@ -3416,14 +3459,20 @@ def _fan_driver_for(chip):
 
 
 def _try_load_fan_driver(chip):
-    """按探测到的芯片型号 modprobe 内核驱动，返回是否成功。"""
+    """按探测到的芯片型号 modprobe 内核驱动，返回是否成功。
+
+    失败（权限不足 / 内核未编译该驱动）不永久放弃，5 分钟 TTL 后重试一次。
+    成功后驱动常驻内核，无需再次 modprobe。
+    """
     m = _fan_driver_for(chip)
     if not m:
         return False
     driver, force_id = m
-    if driver in _FAN_DRIVER_TRIED:
+    # 上次尝试 < 5 分钟：不再重复 modprobe（避免每 10 秒采集一次就跑一次 modprobe）
+    last = _FAN_DRIVER_TRIED.get(driver, 0.0)
+    if last and time.time() - last < _SUPERIO_FAIL_TTL:
         return False
-    _FAN_DRIVER_TRIED.add(driver)
+    _FAN_DRIVER_TRIED[driver] = time.time()
     if not shutil.which("modprobe"):
         return False
     cmd = ["modprobe", driver]
@@ -3446,6 +3495,71 @@ def _driver_fans():
         return []
     _try_load_fan_driver(chip)
     return _hwmon_fans()
+
+
+def _acpi_ec_fans():
+    """ACPI EC（PNP0C09）风扇读取：部分 OEM 整机（飞牛 EVO 4 N150 等）风扇走标准
+    ACPI EC 而非 SuperIO，且内核未加载 it87/nct6775 时 sysfs 无任何风扇通道。
+
+    只读探测 /sys/bus/acpi/devices/PNP0C09:00/ 下的 hwmon 子节点（Linux 5.x+ 的
+    EC region 驱动会把 EC 暴露为 hwmon），以及 /sys/class/hwmon/ 下 name=ec/
+    acpi/it87/nct6775 但未被 _hwmon_fans 捕获的边缘场景。
+
+    与 SuperIO 路径互补：SuperIO 走 /dev/port，ACPI EC 走 sysfs，互不冲突。
+    返回 [{"name","rpm","chip","num"}]。
+    """
+    fans = []
+    if not is_linux():
+        return fans
+    # 路径 1：ACPI EC 设备节点
+    ec_dirs = []
+    try:
+        for d in os.listdir("/sys/bus/acpi/devices"):
+            if d.startswith("PNP0C09"):
+                ec_dirs.append(os.path.join("/sys/bus/acpi/devices", d))
+    except Exception:
+        pass
+    for ec in ec_dirs:
+        try:
+            for root, _, files in os.walk(ec):
+                for f in files:
+                    if f.startswith("fan") and f.endswith("_input"):
+                        num = re.sub(r"\D", "", f)
+                        rpm = read_int_file(os.path.join(root, f))
+                        if rpm and rpm > 0:
+                            fans.append({"name": "ACPI EC 风扇 " + num, "rpm": rpm,
+                                         "chip": "acpi-ec", "num": num})
+        except Exception:
+            continue
+    # 路径 2：/sys/class/hwmon/ 下 name 含 ec/acpi/ite/nuvoton 但 fan_input 文件
+    # 上次未读到（可能驱动刚加载但 hwmon 枚举晚于缓存）
+    if not fans and os.path.isdir("/sys/class/hwmon"):
+        try:
+            for hw in sorted(os.listdir("/sys/class/hwmon")):
+                hpath = os.path.join("/sys/class/hwmon", hw)
+                if not os.path.isdir(hpath):
+                    continue
+                hname = read_text(os.path.join(hpath, "name")).strip().lower()
+                if not any(k in hname for k in ("ec", "acpi", "ite", "nuvoton", "nct", "it87")):
+                    continue
+                dpath = os.path.join(hpath, "device")
+                for d in (hpath, dpath):
+                    if not os.path.isdir(d):
+                        continue
+                    try:
+                        entries = os.listdir(d)
+                    except Exception:
+                        continue
+                    for f in entries:
+                        if f.startswith("fan") and f.endswith("_input"):
+                            num = re.sub(r"\D", "", f)
+                            rpm = read_int_file(os.path.join(d, f))
+                            if rpm and rpm > 0:
+                                fans.append({"name": hname + " 风扇 " + num, "rpm": rpm,
+                                             "chip": hname, "num": num})
+        except Exception:
+            pass
+    return fans
 
 
 def _pwm_fans():
@@ -11920,6 +12034,17 @@ class Collector(threading.Thread):
                     temps["disks"].append({"name": "阵列 " + str(_p.get("loc")),
                                            "temp": _p.get("temp")})
         snapshot["temp"] = temps
+        # ---- GPU 实时（每 10 秒）：必须先于功耗刷新，否则功耗计算会用到上一轮甚至
+        # 首次启动时为 None 的 _last_gpu，导致 power_gpus_total_dynamic 收到 gpus=[]
+        # 走 discrete_count==0 分支回退到纯配置 TDP（issue #36：显卡功耗长时间显示 TDP）。
+        # 两个 10 秒窗口原本独立错相，约一半 tick 会拿到陈旧 GPU 数据。
+        try:
+            if now - self._last_gpu_ts >= 10:
+                self._last_gpu = collect_gpu()
+                self._last_gpu_ts = now
+        except Exception:
+            self._last_gpu = []
+        snapshot["gpu"] = self._last_gpu
         # ---- 实时功耗（每 10 秒）：iDRAC 整机读数 > RAPL > 估算模型 ----
         # 必须在采集线程统一给出快照值：「实时功耗」与「功耗统计」两个面板都读这里，
         # 否则 RAPL 不可用的机器（多数 AMD/ARM）会出现面板显示 0W/不可用、
@@ -12014,14 +12139,6 @@ class Collector(threading.Thread):
         except Exception:
             self._last_power = {"ok": False, "source": "unknown"}
         snapshot["power"] = self._last_power
-        # ---- GPU 实时（每 10 秒） ----
-        try:
-            if now - self._last_gpu_ts >= 10:
-                self._last_gpu = collect_gpu()
-                self._last_gpu_ts = now
-        except Exception:
-            self._last_gpu = []
-        snapshot["gpu"] = self._last_gpu
         # ---- 内存插槽 SPD（每 300 秒） ----
         try:
             if now - self._last_memory_ts >= 300:
@@ -12082,6 +12199,14 @@ class Collector(threading.Thread):
                 if pw.get("source") == "estimated":
                     # 估算值额外写一份 power_est，导出 CSV 时可区分实测/估算口径
                     rows.append((now, "power_est", _r2(pw.get("total"))))
+                # 分项指标：让趋势图能拆出显卡功耗与硬盘功耗（issue #36：趋势图没有
+                # 显卡分项曲线）。读不到时跳过，不写 0 避免污染历史口径。
+                if ok_gpus := pw.get("gpus_w"):
+                    rows.append((now, "power_gpu", _r2(ok_gpus)))
+                if ok_disks := pw.get("disks_w"):
+                    rows.append((now, "power_disk", _r2(ok_disks)))
+                if ok_extra := pw.get("extra_w"):
+                    rows.append((now, "power_extra", _r2(ok_extra)))
             # ---- 风扇平均 RPM（历史维度） ----
             fans = self._last_sensors.get("fans", [])
             valid_rpm = [f["rpm"] for f in fans if f.get("rpm")]
@@ -13825,7 +13950,8 @@ class MonitorApp:
                     self._json(app.api_power_stats())
                     return
                 if path == "/api/gpu":
-                    self._json(app.api_gpu(diag=(qs.get("diag") or ["0"])[0] in ("1", "true")))
+                    self._json(app.api_gpu(diag=(qs.get("diag") or ["0"])[0] in ("1", "true"),
+                                           refresh=(qs.get("refresh") or ["0"])[0] in ("1", "true", "yes")))
                     return
                 if path == "/api/memory":
                     self._json(app.api_memory())
@@ -15750,8 +15876,16 @@ class MonitorApp:
                 yield self._csv_line([self._iso(cur_ts), "%.3f" % cur_ts, cur["power"], cur.get("power_est", "")])
         return gen()
 
-    def api_gpu(self, diag=False):
-        """GPU 实时监控；diag=True 时附带核显读数诊断（PMU / RC6 / 驱动，可直接贴到问题反馈）。"""
+    def api_gpu(self, diag=False, refresh=False):
+        """GPU 实时监控；diag=True 时附带核显读数诊断（PMU / RC6 / 驱动，可直接贴到问题反馈）。
+        refresh=True 时强制刷新 _GPU_IDENT_CACHE（用户在设置页点「重新检测显卡」用）。"""
+        if refresh:
+            _GPU_IDENT_CACHE.update(ts=0.0, list=None)
+            # 同时强制下一轮采集立即重跑 collect_gpu
+            try:
+                self.collector._last_gpu_ts = 0.0
+            except Exception:
+                pass
         gpus = self.collector.get_snapshot().get("gpu", [])
         out = {"gpu": gpus}
         if diag:

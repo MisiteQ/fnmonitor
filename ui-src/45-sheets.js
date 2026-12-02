@@ -347,9 +347,30 @@ const SHEETS = {
         const en = ps.energy || {}, co = ps.cost || {}, ep = ps.estimation_params;
         const ppOn = !!(S.cfg && Array.isArray(S.cfg.power_price_periods) && S.cfg.power_price_periods.length);
         const rateTxt = ok(co.rate_yuan_per_kwh) ? (+co.rate_yuan_per_kwh).toFixed(3) : '';
-        setText(x.rate, rateTxt ? (ppOn ? `基础电价 ${rateTxt} 元/kWh · 已启用分时电价` : `电价 ${rateTxt} 元/kWh`) : '');
+        setHTML(x.rate, rateTxt ? (ppOn ? `基础电价 ${rateTxt} 元/kWh · 已启用分时电价` : `电价 ${rateTxt} 元/kWh`) : '');
         setHTML(x.cost, ps.energy ? kvHTML([['今日', `${F.kwh(en.today_kwh)} kWh · ${F.yuan(co.today_yuan)}`], ['本月', `${F.kwh(en.month_kwh)} kWh · ${F.yuan(co.month_yuan)}`], ['开机以来（按当前功率估）', `${F.kwh(en.boot_kwh)} kWh`]]) : `<div class="card pad">${emptyHTML('功耗统计加载中…')}</div>`);
-        setHTML(x.est, ep ? kvHTML([['CPU TDP（无 RAPL 时）', ep.tdp_w + ' W'], ['单盘典型功耗', ep.disk_typical_w + ' W'], ['网卡固定功耗', ep.nic_fixed_w + ' W'], ['主板 / 其他底座', ep.base_w + ' W']]) : '');
+        // 估算参数：基础 4 项 + 用户配置的硬盘清单 / 独显清单 / 板卡分项，
+        // 与「功耗与电费」设置页的实际生效口径一致（issue #36：估值参考没跟着后台设置同步）。
+        const estRows = ep ? [['CPU TDP（无 RAPL 时）', ep.tdp_w + ' W'], ['单盘典型功耗', ep.disk_typical_w + ' W'], ['网卡固定功耗', ep.nic_fixed_w + ' W'], ['主板 / 其他底座', ep.base_w + ' W']] : [];
+        if (S.cfg) {
+          const disks = Array.isArray(S.cfg.power_disks) ? S.cfg.power_disks : [];
+          if (disks.length) {
+            const diskSum = disks.reduce((s, d) => s + (+d.count || 0) * (+d.watt || 0), 0);
+            const DISK_LABEL = { hdd35: '3.5寸机械', hdd25: '2.5寸机械', ssd: '固态' };
+            estRows.push(['硬盘清单（' + disks.map(d => `${esc(DISK_LABEL[d.type] || d.type || '?')} ×${d.count || 0}`).join('、') + '）', F.d1(diskSum) + ' W']);
+          }
+          const gpus = Array.isArray(S.cfg.power_gpus) ? S.cfg.power_gpus : [];
+          if (gpus.length) {
+            const gpuSum = gpus.reduce((s, g) => s + (+g.count || 0) * (+g.watt || 0), 0);
+            estRows.push(['独显清单（' + gpus.map(g => `${esc(g.name || '?')} ×${g.count || 0}`).join('、') + '）', F.d1(gpuSum) + ' W']);
+          }
+          const extras = Array.isArray(S.cfg.power_extras) ? S.cfg.power_extras : [];
+          if (extras.length) {
+            const exSum = extras.reduce((s, e) => s + (+e.watt || 0), 0);
+            estRows.push(['其他板卡（' + extras.filter(e => e.name).map(e => esc(e.name)).join('、') + '）', F.d1(exSum) + ' W']);
+          }
+        }
+        setHTML(x.est, estRows.length ? kvHTML(estRows) : '');
       };
     },
   },

@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.24/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.25/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,23 @@
             "is_docker": false,
             "service_port": "8777",
             "releases": {
+                "2.42.25": {
+                    "changelog": "v2.42.25 显卡功耗时序修复 + 风扇检测加固（Issue #36 / #46）<br>① 修复显卡实时功耗长时间回退到 TDP：采集时序调整为先刷新 GPU 快照再算整机功耗<br>② 估算参数区同步展示用户配置的硬盘 / 独显 / 板卡清单合计<br>③ 修复「去设置」按钮跳转还是在首页<br>④ 独立显卡清单保存时按型号名二次去重合并，自动检测填充不再重复添加<br>⑤ 新增「重新检测」按钮强制刷新 PCI 显卡识别缓存<br>⑥ 历史趋势新增 power_gpu / power_disk / power_extra 分项指标<br>⑦ 风扇检测失败不再永久放弃，改为 5 分钟 TTL 重试<br>⑧ 新增 ACPI EC（PNP0C09）风扇读取路径，EVO 4 N150 等 OEM 整机可读",
+                    "updated_at": "2026-12-02T12:00:00+08:00",
+                    "os_min_version": "0.9.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.25/fnmonitor-2.42.25-x86.fpk",
+                            "sha256": "4b69564be2aae3aba9759ecb1a1e45a0834add4f3525ceb8b138a16e3e09a7f9",
+                            "size": 1380880
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.25/fnmonitor-2.42.25-arm.fpk",
+                            "sha256": "2f6eec6a1fb2ff26a046280f85b013138731b8057f8817eb0125c6b3d7d09ef2",
+                            "size": 1380852
+                        }
+                    }
+                },
                 "2.42.24": {
                     "changelog": "v2.42.24 稳定性修复十二项 + 性能优化（基于代码审查）<br>① 采集循环异常不再静默吞掉，界面旧快照有日志可查<br>② 推送线程泄漏修复，保存配置多次后推送不再失效<br>③ 日志库首次基线绕过修复，不再全量回放历史<br>④ 非法轮询间隔配置不再导致全部轮询器不启动<br>⑤ 中文 locale 下 SSH 超时提醒恢复触发<br>⑥ Docker 事件首条不再丢失<br>⑦ media handler 崩溃后续事件不再永久丢失<br>⑧ GPU sysfs 文件句柄不再泄漏<br>⑨ server.log 运行期自动截断（防无限增长）<br>⑩ metrics DB 每月 VACUUM 归还磁盘空间<br>⑪ disk_scan 异常行保留 90 天不再无限累积<br>⑫ 性能：smartctl 路径缓存 + 多盘并发探测 + systemctl 批量状态查询 + 日志库列映射缓存",
                     "updated_at": "2026-12-01T15:00:00+08:00",
