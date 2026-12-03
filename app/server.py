@@ -121,7 +121,7 @@ UPDATE_REPO = "MisiteQ/fnmonitor"          # GitHub 仓库：在线检查更新 
 UPDATE_CHECK_INTERVAL = 6 * 3600           # 自动更新检查周期（6 小时）
 # 下载加速：直连 GitHub 下载域在国内常不可达，失败后自动依次尝试公共加速镜像
 GH_MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/", "https://gh.llkk.cc/"]
-DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "traffic_exclude_bridge": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "url", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}
+DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "update_autoclean": 1, "traffic_exclude_bridge": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "url", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}
 # 提醒阈值（v2.18.0 新增）：前端「设置 → 提醒阈值」写入 ui.json 的 thresholds 字段，
 # 界面着色 / 趋势阈值线 / 首页结论与健康报告共用同一口径。键 → (默认值, 最小, 最大)
 THRESHOLD_SPEC = {
@@ -346,7 +346,7 @@ def power_gpus_total_dynamic(config, gpus=None):
                 except Exception:
                     pass
 
-            # 路径 2：util × TDP 估算
+            # 路径 2：util × TDP 估算（util 可读时）
             util = g.get("util")
             tdp = _match_gpu_tdp(g.get("name", ""), rows)
             if util is not None and tdp is not None:
@@ -359,16 +359,18 @@ def power_gpus_total_dynamic(config, gpus=None):
                 except Exception:
                     pass
 
-            # 路径 3：估算也没条件 → 跳过（后续整体兜底 cfg_tdp）
+            # 路径 3：util/power_w 暂时读不到（老卡 amdgpu 不完善时节点会消失），
+            # 但已确认独显存在 → 按 0.1×TDP 空闲底座兜底，不再整体回退满 TDP。
+            # 旧逻辑是走到这里直接丢弃，最后 result==0 → 兜底 cfg_tdp，导致用户看到
+            # 显卡功耗一会儿 4W（0.1×TDP）一会儿 40W（满 TDP）来回跳（issue #36）。
+            if tdp is not None and tdp > 0:
+                est_sum += tdp * 0.1
 
         result = dyn_sum + est_sum
         if discrete_count == 0:
             # collect_gpu 完全没返回独显 → 纯配置 TDP
             return round(cfg_tdp, 2) if cfg_tdp > 0 else 0.0
-        if result == 0 and cfg_tdp > 0:
-            # 有独显但啥都读不到 → 兜底固定 TDP
-            return round(cfg_tdp, 2)
-        # dyn+est 有值就相信它，不再 max(cfg_tdp) — 避免退回到用户吐槽的固定 TDP 问题
+        # 有独显时相信 dyn+est，不再 max(cfg_tdp) — 避免退回到满 TDP（issue #36）
         return round(result, 2)
     except Exception:
         pass
@@ -3526,7 +3528,10 @@ def _acpi_ec_fans():
                     if f.startswith("fan") and f.endswith("_input"):
                         num = re.sub(r"\D", "", f)
                         rpm = read_int_file(os.path.join(root, f))
-                        if rpm and rpm > 0:
+                        # issue #46：EVO 4 N150 风扇低速时 tach 读数可能为 0（停转 / 刚启动），
+                        # 旧逻辑要求 rpm>0 才收录，导致通道明明存在却被当作「未检测到」。
+                        # 现在通道存在即收录，前端展示 0 RPM 也比「未检测到」更准确。
+                        if rpm is not None and rpm >= 0:
                             fans.append({"name": "ACPI EC 风扇 " + num, "rpm": rpm,
                                          "chip": "acpi-ec", "num": num})
         except Exception:
@@ -3554,7 +3559,7 @@ def _acpi_ec_fans():
                         if f.startswith("fan") and f.endswith("_input"):
                             num = re.sub(r"\D", "", f)
                             rpm = read_int_file(os.path.join(d, f))
-                            if rpm and rpm > 0:
+                            if rpm is not None and rpm >= 0:
                                 fans.append({"name": hname + " 风扇 " + num, "rpm": rpm,
                                              "chip": hname, "num": num})
         except Exception:
@@ -3619,7 +3624,9 @@ def _hwmon_pwm():
         hname = read_text(os.path.join(hpath, "name")).strip() or hw
         for f in pwm_files:
             raw = read_int_file(_hwmon_resolve(hpath, dpath, f))
-            if raw <= 0:
+            # issue #46：EVO 4 风扇低速 / 停转时 pwm 可能为 0，旧逻辑 raw<=0 直接跳过，
+            # 导致 pwmN 通道存在但前端显示「未检测到风扇」。raw>=0 即收录，前端展示档位。
+            if raw is None or raw < 0:
                 continue
             fans.append({"name": hname + " 风扇 " + re.sub(r"\D", "", f),
                          "pwm": round(raw / 255.0 * 100),
@@ -13054,6 +13061,43 @@ class UpdateManager:
                         "downloading": False, "installing": False, "downloaded_file": "",
                         "download_dir": "", "error": ""}
         self._upgrade_submitted = False   # 升级已交给应用中心，等待其重启应用
+        self.config = {}              # 由 MonitorApp 启动时注入，用于读取 update_autoclean / update_download_dir
+
+    def _config_get(self, key, default=None):
+        try:
+            v = (self.config or {}).get(key, default)
+            return default if v is None else v
+        except Exception:
+            return default
+
+    def _cleanup_old_pkgs(self, keep_path):
+        """issue #48：清理保存目录里除 keep_path 外的全部 fnmonitor-*.fpk 旧包。
+        只扫两个位置：自定义保存目录 + 默认 update/ 目录。"""
+        import glob
+        keep = os.path.abspath(keep_path or "")
+        dirs = set()
+        ddir = self._config_get("update_download_dir", "")
+        if ddir and os.path.isabs(ddir):
+            dirs.add(ddir)
+        dirs.add(self.update_dir())
+        removed = 0
+        total_bytes = 0
+        for d in dirs:
+            if not os.path.isdir(d):
+                continue
+            for p in glob.glob(os.path.join(d, "fnmonitor-*.fpk")):
+                try:
+                    ap = os.path.abspath(p)
+                    if ap == keep:
+                        continue
+                    sz = os.path.getsize(ap)
+                    os.remove(ap)
+                    removed += 1
+                    total_bytes += sz
+                except Exception:
+                    continue
+        if removed:
+            print("[fnmonitor] 已清理 %d 个旧更新包（释放 %.1f MB）" % (removed, total_bytes / 1048576.0))
 
     # ---- 工具 ----
     def detect_arch(self):
@@ -13250,6 +13294,13 @@ class UpdateManager:
                 return {"ok": False, "error": "下载失败: %s" % fpk}
             ok, msg = self.install_fpk(fpk, expect_sha256=asset.get("digest"))
             if ok:
+                # issue #48：安装成功后清理保存目录里的旧版本 fpk（保留当前刚安装的包），
+                # 避免 /vol1/@appdata/fnmonitor 下越积越多。用户可在设置里关掉。
+                try:
+                    if self._config_get("update_autoclean", 1):
+                        self._cleanup_old_pkgs(fpk)
+                except Exception:
+                    traceback.print_exc()
                 self._upgrade_submitted = True
                 return {"ok": True, "note": msg, "version": info.get("latest")}
             return {"ok": False, "error": msg}
@@ -13429,6 +13480,7 @@ class MonitorApp:
         self.host = host
         self.port = port
         self.updater = UpdateManager(data_dir)  # 在线更新（须先于 Collector 创建）
+        self.updater.config = config             # issue #48：让 updater 能读 update_autoclean / update_download_dir
         self.vms = VmMonitor()   # 虚拟机：按需采集（只在打开虚拟机页时轮询）；共享给 Collector 供定时报告现采
         self.collector = Collector(data_dir, config, cfg_dir=self._cfg_dir, updater=self.updater, vms=self.vms)
         self.www_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "www")
@@ -15402,7 +15454,8 @@ class MonitorApp:
             updates["weather_city"] = clean_text(data.get("weather_city"), 64)
             self._weather_cache = None  # 位置变化后清缓存
         onoff = lambda x: 1 if str(x).lower() in ("1", "true", "on") else 0
-        for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "traffic_exclude_bridge",
+        for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "update_autoclean",
+                  "traffic_exclude_bridge",
                   "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe", "fan_driver_probe",
                   "disk_scan_enabled", "disk_scan_notify", "threshold_notify"):
             if k in data:
@@ -16658,7 +16711,8 @@ def load_config(data_dir):
             except Exception:
                 pass
     # 开关类（在线更新 / 流量 / 休眠保护 / 上月汇总 / 鉴权 / EC 风扇探测 / 硬盘巡检）必须随配置恢复
-    for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "traffic_exclude_bridge",
+    for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "update_autoclean",
+              "traffic_exclude_bridge",
               "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe", "fan_driver_probe",
               "disk_scan_enabled", "disk_scan_notify", "threshold_notify"):
         if k in user:

@@ -406,6 +406,9 @@ a { color: var(--accent); text-decoration: none; }
 .kv dt { color: var(--ink-2); padding-right: var(--s6); white-space: nowrap; }
 .kv dd { text-align: right; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
 .kv > div:first-child dt, .kv > div:first-child dd { border-top: 0; }
+/* issue #36：估算参数表用户填的显卡 / 板卡名称较长时不强制单行，避免撑爆 sheet 列宽 */
+.kv-card.est-wrap .kv { grid-template-columns: minmax(0, 1fr) auto; }
+.kv-card.est-wrap .kv dt { white-space: normal; overflow-wrap: anywhere; }
 .rows { display: flex; flex-direction: column; }
 .row-i { display: grid; align-items: center; gap: var(--s4); padding: 12px 0; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
 .row-i:first-child { border-top: 0; }

@@ -254,6 +254,8 @@ to{opacity:1;transform:none}
 .kv dt{color:var(--ink-2);padding-right:var(--s6);white-space:nowrap}
 .kv dd{text-align:right;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere}
 .kv>div:first-child dt,.kv>div:first-child dd{border-top:0}
+.kv-card.est-wrap .kv{grid-template-columns:minmax(0,1fr) auto}
+.kv-card.est-wrap .kv dt{white-space:normal;overflow-wrap:anywhere}
 .rows{display:flex;flex-direction:column}
 .row-i{display:grid;align-items:center;gap:var(--s4);padding:12px 0;border-top:1px solid var(--line);font-size:var(--fs-sm)}
 .row-i:first-child{border-top:0}
@@ -2845,7 +2847,7 @@ const TREND_DEFS = [
 { id: 'net', title: '网络', sheet: 'net', yMin: 0, yTick: shortBytes, series: [{ m: 'net.rx', label: '下行', color: M.io, fmt: F.rate }, { m: 'net.tx', label: '上行', color: M.io2, fmt: F.rate }] },
 { id: 'io', title: '磁盘读写', sheet: 'storage', yMin: 0, yTick: v => v + 'M', series: [{ m: 'diskio.r', label: '读取', color: M.io, fmt: fMBs }, { m: 'diskio.w', label: '写入', color: M.io2, fmt: fMBs }] },
 { id: 'temp', title: '温度', sheet: 'temp', yTick: v => v + '°', thresholds: () => [{ v: TH.tempWarn, lv: 'warn' }, { v: TH.tempCrit, lv: 'crit' }], series: [{ m: 'temp', label: 'CPU', color: M.temp, fmt: fDeg }, { m: 'temp_mb', label: '主板', color: M.temp2, fmt: fDeg }] },
-{ id: 'power', title: '整机功耗', sheet: 'power', yMin: 0, yTick: v => v + 'W', peak: true, series: [{ m: 'power', label: '功耗', color: M.pwr, fmt: fW }] },
+{ id: 'power', title: '整机功耗', sheet: 'power', yMin: 0, yTick: v => v + 'W', peak: true, series: [{ m: 'power', label: '整机', color: M.pwr, fmt: fW }, { m: 'power_gpu', label: '显卡', color: M.gpu || M.temp, fmt: fW }, { m: 'power_disk', label: '硬盘', color: M.io, fmt: fW }, { m: 'power_extra', label: '其他板卡', color: M.mem, fmt: fW }] },
 { id: 'fan', title: '风扇转速', sheet: 'temp', yMin: 0, yTick: v => String(v), series: [{ m: 'fan_avg', label: '平均转速', color: M.fan, fmt: fRpm }] },
 ];
 const chartOpt = (d, extra) => Object.assign({ series: d.series, yMin: d.yMin, yMax: d.yMax, yTick: d.yTick, peak: d.peak, thresholds: d.thresholds, empty: emptyFor(d.series[0].m) }, extra);
@@ -3772,7 +3774,7 @@ build(b, arg, ctx) {
 b.innerHTML = `<div class="sheet-hero"><div><div class="eyebrow">实时功耗</div><div class="dnum"><span class="dm" data-ref="v"></span><span class="unit">W</span></div></div><div style="text-align:right"><div class="eyebrow">口径</div><b class="tnum" data-ref="src"></b></div></div>
 <div class="card pad" data-dc="pwr"><div class="stack" style="height:12px" data-ref="st"></div><div class="legend" data-ref="leg"></div></div><div data-ref="parts"></div>`;
 sheetCharts(ctx, b, [TREND_DEFS[4], { title: '累计用电（所选范围）', yMin: 0, yTick: v => v >= 10 ? F.kwh(v) : v >= 0.1 ? v.toFixed(2) : v.toFixed(3), series: [{ m: 'power', label: '累计', color: M.pwr, fmt: v => [F.kwh(v), 'kWh'] }], tf: cumKwh }]);
-b.insertAdjacentHTML('beforeend', `${sec('用电与电费', '<span class="faint" data-ref="rate"></span>')}<div data-ref="cost"></div>${sec('估算参数', '<button class="link-btn" type="button" data-goset="power">去设置</button>')}<div data-ref="est"></div>
+b.insertAdjacentHTML('beforeend', `${sec('用电与电费', '<span class="faint" data-ref="rate"></span>')}<div data-ref="cost"></div>${sec('估算参数')}<div data-ref="est"></div>
 <div class="note info">${ic('info')}<span>接了 iDRAC 时直接用电源实测的整机输出，这是最准的口径（含主板、内存、网卡与全部硬盘）。没有 iDRAC 才会退回 RAPL：它只测得 CPU 封装（与内存）功耗，整机值再叠加主板底座与活动硬盘的典型功耗；无 RAPL 时按 TDP × CPU 占用估算。休眠硬盘不计入。</span></div>`);
 const x = collect(b);
 b.addEventListener('click', e => { const g = e.target.closest('[data-goset]'); if (g) { closeSheet(); focusGroup(g.dataset.goset); } });
@@ -3832,6 +3834,8 @@ estRows.push(['其他板卡（' + extras.filter(e => e.name).map(e => esc(e.name
 }
 }
 setHTML(x.est, estRows.length ? kvHTML(estRows) : '');
+const estCard = x.est.firstElementChild;
+if (estCard) estCard.classList.add('est-wrap');
 };
 },
 },
@@ -5152,7 +5156,7 @@ el.innerHTML = arr.map((d, i) => `<div class="pp-row" data-i="${i}">
 <input class="textfield mono" type="number" min="0" max="1000" step="1" value="${isFinite(+d.watt) ? d.watt : ''}" data-f="watt" aria-label="TDP 功耗" style="width:5.5em">
 <span class="faint">W</span>
 <button class="btn ghost pp-del" type="button" data-del="${i}" aria-label="删除">${ic('x')}</button>
-</div>`).join('') + `<div class="pp-foot"><button class="btn ghost" type="button" data-add>+ 添加显卡</button><button class="btn ghost" type="button" data-auto>自动检测填充</button><button class="btn ghost" type="button" data-refresh title="强制重新枚举 PCI 显卡（默认缓存 1 小时）">重新检测</button><span class="faint">${arr.length ? `显卡合计 ${total(arr).toFixed(1)} W` : '跑 AI 的独显是电费大头，按型号填 TDP 瓦数'}</span></div>`;
+</div>`).join('') + `<div class="pp-foot"><button class="btn ghost" type="button" data-auto>🔍 自动检测显卡</button><button class="btn ghost" type="button" data-add>+ 添加显卡</button><span class="faint">${arr.length ? `显卡合计 ${total(arr).toFixed(1)} W` : '跑 AI 的独显是电费大头，按型号填 TDP 瓦数'}</span></div>`;
 };
 el.addEventListener('change', e => {
 const inp = e.target.closest('[data-f]'); if (!inp) return;
@@ -5178,22 +5182,11 @@ if (arr.length >= 8) { toast('最多 8 条', { icon: 'alert' }); return; }
 arr.push({ name: '', count: 1, watt: '' });
 it.set(arr, row); return;
 }
-const refresh = e.target.closest('[data-refresh]');
-if (refresh) {
-refresh.disabled = true; refresh.textContent = '重检中…';
-try {
-await API.get('/api/gpu?refresh=1');
-toast('显卡缓存已刷新，现在可点「自动检测填充」', { icon: 'ok' });
-} catch (err) {
-toast('刷新失败：' + (err && err.message || err), { icon: 'alert' });
-} finally { refresh.disabled = false; refresh.textContent = '重新检测'; }
-return;
-}
 const auto = e.target.closest('[data-auto]');
 if (auto) {
 auto.disabled = true; auto.textContent = '检测中…';
 try {
-const r = await API.get('/api/gpu');
+const r = await API.get('/api/gpu?refresh=1');
 const gpus = (r && r.gpu) || [];
 if (!gpus.length) { toast('未检测到独立显卡', { icon: 'alert' }); return; }
 const arr = list();
@@ -5213,7 +5206,7 @@ if (nm && !byName.has(nm)) byName.set(nm, { name: nm, count: 1, watt: '' });
 it.set(blanks.concat([...byName.values()]).slice(0, 8), row);
 toast('已填充显卡，请填写 TDP 瓦数', { icon: 'check', ms: 3000 });
 } catch (err) { toast('检测失败', { icon: 'alert' }); }
-finally { auto.disabled = false; auto.textContent = '自动检测填充'; }
+finally { auto.disabled = false; auto.textContent = '🔍 自动检测显卡'; }
 }
 });
 el.sync = draw; draw(); return el;
@@ -6499,6 +6492,7 @@ else { S.updBusy = ''; msg('更新失败：' + (j.error || '未知错误')); dra
 }
 });
 x.rows.append(setRow(cfgToggle('update_autoupdate', '自动更新', { hint: '后台每 6 小时检查一次，发现新版本自动下载并直接安装、重启服务' })));
+x.rows.append(setRow(cfgToggle('update_autoclean', '安装后自动清理旧安装包', { hint: '升级成功后自动删除保存目录里的旧版本 fpk，只保留当前包', help: '安装包默认保存在「安装包保存目录」。开启后，每次升级成功会自动清理同目录里其他 fnmonitor-*.fpk 旧包；关闭则保留所有版本以便回滚。' })));
 const dirRow = setRow({ k: 'updDir', label: '安装包保存目录', type: 'input', mono: true, placeholder: '留空 = 数据目录下的 update 文件夹', hint: '「下载到 NAS」的保存位置：留空为默认目录，或填写存储空间路径（/vol1/…）；下载后可在飞牛文件管理中查看，或到应用中心「手动安装」选择该文件升级', get: () => (S.cfg && S.cfg.update_download_dir) || '', set: v => { saveCfg({ update_download_dir: v }, '安装包保存目录'); } });
 x.rows.append(dirRow);
 card._sync = () => { draw(); $$('.set-row', x.rows).forEach(r => r._sync && r._sync()); };

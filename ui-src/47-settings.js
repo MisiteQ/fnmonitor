@@ -227,7 +227,7 @@ function gpuSpec(it, row) {
         <input class="textfield mono" type="number" min="0" max="1000" step="1" value="${isFinite(+d.watt) ? d.watt : ''}" data-f="watt" aria-label="TDP 功耗" style="width:5.5em">
         <span class="faint">W</span>
         <button class="btn ghost pp-del" type="button" data-del="${i}" aria-label="删除">${ic('x')}</button>
-      </div>`).join('') + `<div class="pp-foot"><button class="btn ghost" type="button" data-add>+ 添加显卡</button><button class="btn ghost" type="button" data-auto>自动检测填充</button><button class="btn ghost" type="button" data-refresh title="强制重新枚举 PCI 显卡（默认缓存 1 小时）">重新检测</button><span class="faint">${arr.length ? `显卡合计 ${total(arr).toFixed(1)} W` : '跑 AI 的独显是电费大头，按型号填 TDP 瓦数'}</span></div>`;
+      </div>`).join('') + `<div class="pp-foot"><button class="btn ghost" type="button" data-auto>🔍 自动检测显卡</button><button class="btn ghost" type="button" data-add>+ 添加显卡</button><span class="faint">${arr.length ? `显卡合计 ${total(arr).toFixed(1)} W` : '跑 AI 的独显是电费大头，按型号填 TDP 瓦数'}</span></div>`;
   };
   el.addEventListener('change', e => {
     const inp = e.target.closest('[data-f]'); if (!inp) return;
@@ -253,23 +253,13 @@ function gpuSpec(it, row) {
       arr.push({ name: '', count: 1, watt: '' });
       it.set(arr, row); return;
     }
-    const refresh = e.target.closest('[data-refresh]');
-    if (refresh) {
-      refresh.disabled = true; refresh.textContent = '重检中…';
-      try {
-        // 强制刷新 _GPU_IDENT_CACHE，下次「自动检测填充」就能看到最新显卡
-        await API.get('/api/gpu?refresh=1');
-        toast('显卡缓存已刷新，现在可点「自动检测填充」', { icon: 'ok' });
-      } catch (err) {
-        toast('刷新失败：' + (err && err.message || err), { icon: 'alert' });
-      } finally { refresh.disabled = false; refresh.textContent = '重新检测'; }
-      return;
-    }
     const auto = e.target.closest('[data-auto]');
     if (auto) {
       auto.disabled = true; auto.textContent = '检测中…';
       try {
-        const r = await API.get('/api/gpu');
+        // issue #36：自动检测同时强制刷新 PCI 枚举缓存（吸收原「重新检测」按钮），
+        // 改完配置 / 换卡后无需点两次。
+        const r = await API.get('/api/gpu?refresh=1');
         const gpus = (r && r.gpu) || [];
         if (!gpus.length) { toast('未检测到独立显卡', { icon: 'alert' }); return; }
         const arr = list();
@@ -291,7 +281,7 @@ function gpuSpec(it, row) {
         it.set(blanks.concat([...byName.values()]).slice(0, 8), row);
         toast('已填充显卡，请填写 TDP 瓦数', { icon: 'check', ms: 3000 });
       } catch (err) { toast('检测失败', { icon: 'alert' }); }
-      finally { auto.disabled = false; auto.textContent = '自动检测填充'; }
+      finally { auto.disabled = false; auto.textContent = '🔍 自动检测显卡'; }
     }
   });
   el.sync = draw; draw(); return el;
@@ -1695,6 +1685,7 @@ function renderUpdate(card) {
     }
   });
   x.rows.append(setRow(cfgToggle('update_autoupdate', '自动更新', { hint: '后台每 6 小时检查一次，发现新版本自动下载并直接安装、重启服务' })));
+  x.rows.append(setRow(cfgToggle('update_autoclean', '安装后自动清理旧安装包', { hint: '升级成功后自动删除保存目录里的旧版本 fpk，只保留当前包', help: '安装包默认保存在「安装包保存目录」。开启后，每次升级成功会自动清理同目录里其他 fnmonitor-*.fpk 旧包；关闭则保留所有版本以便回滚。' })));
   const dirRow = setRow({ k: 'updDir', label: '安装包保存目录', type: 'input', mono: true, placeholder: '留空 = 数据目录下的 update 文件夹', hint: '「下载到 NAS」的保存位置：留空为默认目录，或填写存储空间路径（/vol1/…）；下载后可在飞牛文件管理中查看，或到应用中心「手动安装」选择该文件升级', get: () => (S.cfg && S.cfg.update_download_dir) || '', set: v => { saveCfg({ update_download_dir: v }, '安装包保存目录'); } });
   x.rows.append(dirRow);
   card._sync = () => { draw(); $$('.set-row', x.rows).forEach(r => r._sync && r._sync()); };
