@@ -2838,7 +2838,7 @@ return mergeLive(pts, S.live[LIVE_OF[key]]).filter(p => p[0] >= cut);
 const emptyFor = key => () => {
 const o = S.o || {};
 if (key === 'temp' && cpuTemp(o) == null && mbTemp(o) == null) return '未检测到 CPU / 主板温度传感器';
-if (key === 'fan_avg' && !((o.sensors || {}).fans || []).length) return '未检测到可读取的风扇转速传感器（已适配 hwmon / IPMI / ThinkPad / EC，多为固件未开放）';
+if (key === 'fan_avg' && !((o.sensors || {}).fans || []).length) return '未检测到可读取的风扇转速传感器。<a href="/api/fan_diag" target="_blank" style="color:var(--accent)">查看诊断数据</a>（复制全部内容贴到 issue 里）';
 if (key === 'power' && !pwrOk(o)) return '功耗不可用';
 return `暂无数据 · 后台每 ${histIv()} 秒记录一条历史，稍后自动出现`;
 };

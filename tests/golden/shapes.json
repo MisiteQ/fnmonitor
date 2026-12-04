@@ -42,6 +42,7 @@
    "traffic_exclude_bridge": "number",
    "ui_file": "str",
    "update_autocheck": "number",
+   "update_autoclean": "number",
    "update_autodownload": "number",
    "update_autoupdate": "number",
    "update_download_dir": "str",
@@ -170,6 +171,7 @@
    "threshold_notify": "number",
    "traffic_exclude_bridge": "number",
    "update_autocheck": "number",
+   "update_autoclean": "number",
    "update_autodownload": "number",
    "update_autoupdate": "number",
    "update_download_dir": "str",
@@ -224,7 +226,7 @@
   "sensors": {
    "available": "bool",
    "fans": "list",
-   "fans_pwm": "list",
+   "fans_pwm": [],
    "fans_source": "str",
    "temps": "list",
    "volts": "list"

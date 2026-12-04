@@ -3,14 +3,14 @@
 # 飞牛监控 fnMonitor
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.42.26-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.42.27-blue">
   <img alt="fnOS" src="https://img.shields.io/badge/fnOS-x86%20%7C%20arm64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-orange">
 </p>
 
 飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（企业微信 / 钉钉 / 飞书 / Bark / PushPlus / 企业微信应用 / Webhook 共 7 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
 
-- 当前版本：**v2.42.26**
+- 当前版本：**v2.42.27**
 - 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）
 - 适用平台：fnOS **x86 + arm64**（最低系统版本 0.9.0）
 - 默认端口：**8777**（可改）
@@ -73,7 +73,7 @@ https://github.com/MisiteQ/FnDepot
 
 ### 方式二：手动安装 FPK
 
-1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 按 NAS 架构下载：`fnmonitor-2.42.26-x86.fpk`（x86 机型）或 `fnmonitor-2.42.26-arm.fpk`（arm64 机型）
+1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 按 NAS 架构下载：`fnmonitor-2.42.27-x86.fpk`（x86 机型）或 `fnmonitor-2.42.27-arm.fpk`（arm64 机型）
 2. 飞牛 OS → **应用中心** → 左下角 **手动安装** → 选择 fpk 文件
 3. 安装后从桌面打开 **飞牛监控**，或直接访问 `http://<NAS_IP>:8777`
 
@@ -173,6 +173,7 @@ fnmonitor 不直接接管 USB，而是只读 fnOS「UPS 电源管理」已经启
 
 | 版本      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v2.42.27 | **🚨 紧急修复 ARM 版启动即死机（Issue #49）**<br><br>① **SuperIO 探测 / EC 邮箱探测严格限定 x86**（Issue #49）：ARM（RK3399 / RK3588）上 `/dev/port` 的 read 是直接访问低 64KB 物理内存（而非 x86 IO 端口语义），RK3399 低地址是保留区，一读写就总线挂死 → DesignWare 硬件看门狗 1 分钟静默硬复位整台机器。现 ARM 上绝不打开 `/dev/port`<br>② **fpk 包内 bash 脚本统一为 LF 行尾**（Issue #49）：`cmd/main`、`install_callback`、`config_callback`、`upgrade_callback` 原本全是 CRLF，appcenter 执行 `main start` 直接 `$'\r': command not found` 语法报错。新增 `.gitattributes` 永久锁定 `cmd/*` / `manifest` / `app/server.py` / `ui-src/*` 为 LF，杜绝 Windows 仓库再污染<br>③ Issue #46 诊断结论：EVO 4 N150 的 `/sys/class/hwmon/*` 下没有任何 `fan*_input` 文件，说明内核层未注册风扇通道（不是软件采集问题）；建议手动 `modprobe it87 force_id=0x8613` 验证 |
 | v2.42.26 | **🎮 显卡功耗彻底稳定 + 🌀 EVO 4 风扇放宽 + 🧹 更新包自动清理（Issue #36 / #46 / #48）**（感谢 [@junyi5d](https://github.com/junyi5d)、[@prcyu](https://github.com/prcyu) 持续反馈）<br><br>① **🎮 显卡功耗彻底稳定**：util/power_w 暂时读不到时按 `0.1×TDP` 空闲底座兜底，不再整体回退满 TDP（解决老 Radeon 540X 一会儿 4W 一会儿 40W 跳变）<br>② **📏「估算参数」长名称不撑页面**：dt 允许换行（Issue #36）<br>③ **🔘「去设置」按钮移除**（Issue #36：跳转一直错位，按用户建议直接干掉）<br>④ **🃏 显卡按钮合并**：删掉「重新检测」，「🔍 自动检测显卡」本身强制刷新 PCI 缓存；硬盘与显卡按钮顺序统一为「自动检测在前、添加在后」<br>⑤ **📈 趋势图新增显卡 / 硬盘 / 其他板卡 3 条分项功耗曲线**<br>⑥ **🌀 EVO 4 N150 风扇检测放宽**（Issue #46）：ACPI EC / hwmon 路径允许 RPM=0 / PWM=0 的低速通道收录，不再被当作「未检测到风扇」<br>⑦ **🧹 新增「安装后自动清理旧安装包」开关**（Issue #48，默认开启）：升级成功后自动删除保存目录里的旧版本 fpk |
 | v2.42.25 | **🎮 显卡功耗时序修复 + 🌀 风扇检测加固（Issue #36 / #46）**（感谢 [@junyi5d](https://github.com/junyi5d)、[@prcyu](https://github.com/prcyu) 持续反馈）<br><br>① **🎮 修复显卡实时功耗长时间回退到 TDP**：采集时序调整为「先刷新 GPU 快照，再算整机功耗」，消除原 10 秒窗口错相导致首次启动拿到空 GPU 列表、有独显但读不到 hwmon/util 时直接兜底 TDP 的问题<br>② **📊「估算参数」区同步展示配置清单**：原硬编码 4 项，新加的硬盘 / 独显 / 板卡清单合计不显示；现同步渲染用户在「功耗与电费」里配置的全部清单<br>③ **🔘 修复「去设置」按钮跳转还是在首页**：等待 sheet 关闭过渡 200ms + requestAnimationFrame 定位，并同步高亮左侧导航<br>④ **🃏 独立显卡清单保存时按型号名二次去重合并**：同名条目保留有 TDP 的那条，数量累加，自动检测填充不再重复添加<br>⑤ **🔄 新增「重新检测」按钮**：独立显卡功耗清单旁强制刷新 PCI 显卡识别缓存（默认 1 小时），改完配置立即重检<br>⑥ **📈 历史趋势新增分项指标**：power_gpu / power_disk / power_extra，趋势图可拆出显卡 / 硬盘 / 板卡功耗曲线<br>⑦ **🌀 风扇检测失败不再永久放弃**：SuperIO 探测失败（/dev/port 不可读 / 权限不足）与 it87/nct6775 驱动 modprobe 失败均改为 5 分钟 TTL 重试<br>⑧ **🖥 新增 ACPI EC（PNP0C09）风扇读取路径**：飞牛 EVO 4 N150 等 OEM 整机风扇走标准 ACPI EC 而非 SuperIO 时也能读到转速 |
 | v2.42.24 | **🛡 稳定性修复十二项 + ⚡ 性能优化（基于全面代码审查）**<br><br>① **🔇 采集循环异常不再静默吞掉**：界面旧快照有日志可查（首次及每 10 轮记一次）<br>② **🧵 推送线程泄漏修复**：保存配置多次后推送不再失效（队列满时清空积压再重试）<br>③ **📜 日志库首次基线绕过修复**：库暂时不可读时不再全量回放十几万条历史<br>④ **🔢 非法轮询间隔配置不再崩溃**：容错解析全部 poll_interval<br>⑤ **🌐 中文 locale 下 SSH 超时提醒恢复触发**：改用 systemctl Monotonic 时间<br>⑥ **🐳 Docker 事件首条不再丢失**：header 粘的首批 body 正常解析<br>⑦ **🎬 media handler 崩溃后续事件不再永久丢失**：游标停在上一条成功位置<br>⑧ **📂 GPU sysfs 文件句柄不再泄漏**：裸 open 全部改 with<br>⑨ **📝 server.log 运行期自动截断**：超 8MB 保留尾部 1MB（防无限增长）<br>⑩ **💾 metrics DB 每月 VACUUM**：清理的空间归还磁盘，文件不再只增不缩<br>⑪ **🗂 disk_scan 异常行保留 90 天**：长期坏盘不再无限累积<br>⑫ **⚡ 性能优化**：smartctl/hdparm 路径启动时缓存一次；多盘电源探测改线程池并发（14 盘从 3~6s 降到约单盘耗时）；模块状态合并一次 systemctl show；日志库表结构列映射缓存（不再每 5s 重跑 PRAGMA） |

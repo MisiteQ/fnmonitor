@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.26/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.27/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,23 @@
             "is_docker": false,
             "service_port": "8777",
             "releases": {
+                "2.42.27": {
+                    "changelog": "v2.42.27 紧急修复 ARM 版启动即死机 + EVO 4 N150 风扇自动重载 it87 驱动（Issue #49 / #46）<br>① ARM 版启动即死机修复：SuperIO 探测 / EC 邮箱探测严格限定 x86，ARM 上绝不打开 /dev/port（否则总线挂死 → 硬件看门狗硬复位整台机器）<br>② fpk 包内 bash 脚本统一为 LF 行尾（appcenter 执行 main start 不再报 $'\\r': command not found）<br>③ 新增 .gitattributes 永久锁定 cmd/* / manifest / app/server.py / ui-src 为 LF<br>④ EVO 4 N150 风扇自动重载 it87 驱动：hwmon 里有 it87 节点但无 fan_input 时，自动 modprobe -r it87 && modprobe it87 force_id=0x8613 强制重载<br>⑤ 新增 /api/fan_diag 诊断 API：返回 hwmon 完整结构 + lsmod + /dev/port 状态，前端空状态显示「查看诊断数据」链接",
+                    "updated_at": "2026-12-04T12:00:00+08:00",
+                    "os_min_version": "0.9.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.27/fnmonitor-2.42.27-x86.fpk",
+                            "sha256": "03207dea838f33c13d9adfc0e444d8932dcccd1ffcea77e19319768e1f65fe5d",
+                            "size": 784102
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.27/fnmonitor-2.42.27-arm.fpk",
+                            "sha256": "0dd4d08ef3663debcce9320ec6ab8a2db7ae2f4e66c5cd2fb3b159612b5df356",
+                            "size": 784102
+                        }
+                    }
+                },
                 "2.42.26": {
                     "changelog": "v2.42.26 显卡功耗彻底稳定 + EVO 4 风扇放宽 + 更新包自动清理（Issue #36 / #46 / #48）<br>① 显卡功耗彻底稳定：util/power_w 暂时读不到时按 0.1×TDP 空闲底座兜底，不再整体回退满 TDP（解决老 Radeon 540X 一会儿 4W 一会儿 40W 跳变）<br>② 估算参数长名称不撑页面：dt 允许换行<br>③ 去设置按钮移除（跳转一直错位）<br>④ 显卡按钮合并：删掉重新检测，自动检测本身强制刷新 PCI 缓存；硬盘与显卡按钮顺序统一<br>⑤ 趋势图新增显卡 / 硬盘 / 其他板卡 3 条分项功耗曲线<br>⑥ EVO 4 N150 风扇检测放宽：ACPI EC / hwmon 路径允许 RPM=0 / PWM=0 的低速通道收录<br>⑦ 新增「安装后自动清理旧安装包」开关（默认开启）：升级成功后自动删除保存目录里的旧版本 fpk",
                     "updated_at": "2026-12-03T12:00:00+08:00",

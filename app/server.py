@@ -3360,6 +3360,18 @@ _SUPERIO_FAIL_TTL = 300.0  # 5 分钟后允许重新探测
 _FAN_DRIVER_TRIED = {}  # driver -> 上次尝试时间戳
 
 
+def _is_x86_arch():
+    """issue #49：ARM（RK3399 / RK3588）上 /dev/port 的 read 是直接访问低 64KB 物理内存
+    而非 x86 IO 端口语义。RK3399 低地址是保留区，一读写就总线挂死，触发 DesignWare
+    硬件看门狗 1 分钟静默硬复位整台机器。所有走 /dev/port 的探针必须在 x86 上才允许执行。
+    """
+    try:
+        m = (os.uname().machine or "").lower()
+    except Exception:
+        return False
+    return ("aarch64" not in m and not m.startswith("arm") and m not in ("", "unknown"))
+
+
 def _superio_detect():
     """只读探测 SuperIO 温控芯片型号（ITE IT87xx / Nuvoton NCT 系列）。
 
@@ -3377,6 +3389,11 @@ def _superio_detect():
         _SUPERIO_STATE["probed"] = False  # 允许重试
     _SUPERIO_STATE["probed"] = True
     chip = ""
+    # issue #49：ARM 上 /dev/port 访问低 64KB 物理内存会触发总线挂死 → 硬件看门狗复位整台机器。
+    # SuperIO 探测严格限定 x86，ARM 直接返回空串，绝不打开 /dev/port。
+    if not _is_x86_arch():
+        _SUPERIO_STATE["fail_ts"] = time.time()
+        return chip
     if not is_linux() or not os.path.exists("/dev/port"):
         _SUPERIO_STATE["fail_ts"] = time.time()
         return chip
@@ -3493,9 +3510,35 @@ def _driver_fans():
     if not RUNTIME.get("fan_driver_probe", True):
         return []
     chip = _superio_detect()
-    if not chip:
-        return []
-    _try_load_fan_driver(chip)
+    if chip:
+        _try_load_fan_driver(chip)
+        return _hwmon_fans()
+    # issue #46 兜底：SuperIO 探测失败（/dev/port 权限不足等），但 hwmon 里已有 it87
+    # 节点却没有 fan_input —— 说明 it87 驱动加载了但 fan 通道被隐藏。
+    # 尝试强制重载 it87 带 force_id=0x8613（EVO 4 N150 的 IT8613E）。
+    if _is_x86_arch():
+        try:
+            for hw in sorted(os.listdir("/sys/class/hwmon")):
+                hpath = os.path.join("/sys/class/hwmon", hw)
+                if not os.path.isdir(hpath):
+                    continue
+                hname = read_text(os.path.join(hpath, "name")).strip().lower()
+                if "it87" not in hname and "nct6775" not in hname:
+                    continue
+                # 有 it87 节点但无 fan_input → 尝试强制重载
+                has_fan = any(f.startswith("fan") and f.endswith("_input")
+                              for d in (hpath, os.path.join(hpath, "device"))
+                              if os.path.isdir(d) for f in os.listdir(d))
+                if not has_fan:
+                    last = _FAN_DRIVER_TRIED.get("it87_reload", 0.0)
+                    if not last or time.time() - last > _SUPERIO_FAIL_TTL:
+                        _FAN_DRIVER_TRIED["it87_reload"] = time.time()
+                        run_cmd(["modprobe", "-r", "it87"], timeout=10)
+                        run_cmd(["modprobe", "it87", "force_id=0x8613"], timeout=10)
+                        time.sleep(1)
+                        return _hwmon_fans()
+        except Exception:
+            pass
     return _hwmon_fans()
 
 
@@ -3697,7 +3740,12 @@ def _ec_hwm_available():
        按名占用，说明驱动在管理该硬件，跳过以免冲突（且这种情况通常 hwmon
        里已经有风扇，也走不到这里）。
     真正「是不是同协议监控邮箱」由 _ec_hwm_probe_valid() 的传感器应答判定。
+
+    issue #49：ARM 上 /dev/port 是物理内存映射（访问低 64KB），会触发总线挂死 →
+    DesignWare 硬件看门狗硬复位整台机器。闸口第 0 条：仅 x86 启用。
     """
+    if not _is_x86_arch():
+        return False
     if not is_linux() or not os.path.exists("/dev/port"):
         return False
     for line in read_text("/proc/ioports").splitlines():
@@ -13989,6 +14037,9 @@ class MonitorApp:
                 if path == "/api/fans":
                     self._json(app.api_fans())
                     return
+                if path == "/api/fan_diag":
+                    self._json(app.api_fan_diag())
+                    return
                 if path == "/api/raidcard":
                     self._json(app.api_raidcard())
                     return
@@ -15584,6 +15635,54 @@ class MonitorApp:
 
     def api_fans(self):
         return {"fans": self.collector.get_snapshot().get("fans", [])}
+
+    def api_fan_diag(self):
+        """Issue #46 诊断：返回 hwmon 完整结构 + it87/nct6775 驱动状态 + /dev/port 状态。
+        用户在前端打开后贴出结果，即可精准定位风扇通道。"""
+        diag = {"hwmon": [], "lsmod_it87": False, "lsmod_nct6775": False,
+                "dev_port": False, "superio_chip": _SUPERIO_STATE.get("chip", ""),
+                "cooling_devices": []}
+        base = "/sys/class/hwmon"
+        if os.path.isdir(base):
+            try:
+                for hw in sorted(os.listdir(base)):
+                    hpath = os.path.join(base, hw)
+                    if not os.path.isdir(hpath):
+                        continue
+                    hname = read_text(os.path.join(hpath, "name")).strip()
+                    entries = []
+                    for d in (hpath, os.path.join(hpath, "device")):
+                        if os.path.isdir(d):
+                            try:
+                                entries.extend(sorted(os.listdir(d)))
+                            except Exception:
+                                pass
+                    diag["hwmon"].append({"dir": hw, "name": hname,
+                                          "has_fan_input": any(e.startswith("fan") and e.endswith("_input") for e in entries),
+                                          "has_pwm": any(e.startswith("pwm") for e in entries),
+                                          "files": sorted(set(entries))[:50]})
+            except Exception:
+                pass
+        try:
+            import subprocess
+            out = subprocess.run(["lsmod"], capture_output=True, text=True, timeout=5).stdout
+            diag["lsmod_it87"] = "it87" in out
+            diag["lsmod_nct6775"] = "nct6775" in out
+        except Exception:
+            pass
+        diag["dev_port"] = os.path.exists("/dev/port")
+        tbase = "/sys/class/thermal"
+        if os.path.isdir(tbase):
+            try:
+                for name in sorted(os.listdir(tbase)):
+                    if not name.startswith("cooling_device"):
+                        continue
+                    d = os.path.join(tbase, name)
+                    ctype = read_text(os.path.join(d, "type")).strip()
+                    diag["cooling_devices"].append({"name": name, "type": ctype})
+            except Exception:
+                pass
+        return diag
 
     def api_raidcard(self):
         return self.collector.get_snapshot().get("raidcard", {"type": "none", "label": "", "detail": ""})

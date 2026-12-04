@@ -53,4 +53,13 @@ html = "".join(parts)
 with open(OUT, "w", encoding="utf-8") as f:
     f.write(html)
 
+# 顺手清理 __pycache__（否则 fnpack build 会把 pyc 打进 fpk，导致包体虚胖 ~1.2MB）
+import shutil
+for root, dirs, _ in os.walk(os.path.join(ROOT, "app")):
+    for d in list(dirs):
+        if d == "__pycache__":
+            p = os.path.join(root, d)
+            shutil.rmtree(p, ignore_errors=True)
+            print("removed", p)
+
 print("built:", OUT, len(html), "bytes")

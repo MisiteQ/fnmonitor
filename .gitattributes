@@ -1,0 +1,7 @@
+# fnOS 应用中心执行 bash 脚本必须 LF；Windows 仓库无论 core.autocrlf 设什么都保持 LF
+cmd/* text eol=lf
+# 同时保护 manifest（被 fnpack 按行解析，CRLF 会破坏）
+manifest text eol=lf
+# server.py / ui-src 由 Python / 浏览器运行，统一 LF，避免 fnOS 上 shell 行为差异
+app/server.py text eol=lf
+ui-src/* text eol=lf
