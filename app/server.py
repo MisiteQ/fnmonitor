@@ -3169,6 +3169,12 @@ def collect_sensors(idr=None):
             if volt is not None:
                 label = key
                 data["volts"].append({"name": label, "value": round(float(volt) / 1000.0, 3)})
+    # issue #46：IT8613E 的电压也不在 sensors 输出里，走同一套寄存器直读兜底
+    if not data["volts"]:
+        try:
+            data["volts"] = _it87_direct_volts()
+        except Exception:
+            pass
     # ---- 风扇合并：直接读取内核 /sys/class/hwmon 风扇通道作为权威来源 ----
     # 风扇平均转速原先仅依赖外部命令 sensors -j；fnOS 等精简系统默认未安装
     # lm-sensors（sensors 命令不存在），即使 BIOS 可见转速、内核已驱动风扇芯片，
@@ -3224,6 +3230,22 @@ def collect_sensors(idr=None):
                                 "rpm": int(df.get("rpm") or 0)})
         if drv_fans:
             fan_src.append("hwmon")
+    # issue #46：IT8613E 直读。主线 it87 驱动不认识 0x8613，前面那条路必然为空，
+    # 这里直接从 SuperIO 只读寄存器拿转速，成功后仍走同一套去重合并逻辑。
+    if not merged_fans:
+        try:
+            direct_fans = _it87_direct_fans()
+        except Exception:
+            direct_fans = []
+        for df in direct_fans:
+            key = (str(df.get("chip", "")).lower(), str(df.get("num", "")))
+            if key in seen_fans:
+                continue
+            seen_fans.add(key)
+            merged_fans.append({"name": df.get("name") or ("风扇 " + str(df.get("num", ""))),
+                                "rpm": int(df.get("rpm") or 0)})
+        if direct_fans:
+            fan_src.append("it87-direct")
     # ACPI EC 路径（飞牛 EVO 4 N150 等 OEM 整机）：在 SuperIO 之后、IPMI 之前尝试
     # SuperIO 走 /dev/port，ACPI EC 走 sysfs，互不冲突，读到就用
     if not merged_fans:
@@ -3608,6 +3630,179 @@ def _acpi_ec_fans():
         except Exception:
             pass
     return fans
+
+
+# ---------------------------------------------------------------------------
+# issue #46: 飞牛 EVO 4（FNE4 / N150）直接读 ITE IT8613E 硬件监控寄存器
+#
+# 实机排查结论：
+#   1. 主板 SuperIO 是 IT8613E（芯片 ID 0x8613），逻辑设备 LDN4 已激活；
+#   2. 主线 it87 驱动并不认识 0x8613，modprobe it87 force_id=0x8613 会直接
+#      返回 "No such device"，因此 sysfs 里永远不会有 fan*_input；
+#   3. 该芯片的硬件监控寄存器端口是 LDN4 基址 + 5（本机 0x0a30 -> 0x0a35），
+#      而不是标准 it87 的基址 0x0a30；寄存器 0x58 读回 0x90 可确认。
+#
+# 因此这里绕过内核驱动，在 x86 + root（/dev/port 可写）时只读 SuperIO 的
+# 转速寄存器。进/出配置模式之外不写任何寄存器，不影响风扇控制。
+# ---------------------------------------------------------------------------
+_IT87_DIRECT_LOCK = threading.Lock()
+_IT87_DIRECT_PORT = None  # 探测成功后缓存 (index_port, data_port, base)
+
+
+def _it87_port_byte(fh, idx_port, reg):
+    """读 IT87 硬件监控寄存器：索引口写寄存器号，数据口读值。"""
+    fh.seek(idx_port)
+    fh.write(bytes([reg & 0xFF]))
+    time.sleep(0.001)
+    fh.seek(idx_port + 1)
+    b = fh.read(1)
+    return b[0] if b else 0
+
+
+def _it87_direct_fans():
+    """直接读 IT8613E 风扇转速，返回 [{"name","rpm","chip","num"}]。"""
+    global _IT87_DIRECT_PORT
+    if not RUNTIME.get("fan_driver_probe", True):
+        return []
+    if not is_linux() or not _is_x86_arch():
+        return []
+    fans = []
+    with _IT87_DIRECT_LOCK:
+        try:
+            fh = open("/dev/port", "r+b", buffering=0)
+        except Exception:
+            return fans
+        try:
+            def rb(port):
+                fh.seek(port)
+                b = fh.read(1)
+                return b[0] if b else 0
+
+            def wb(port, val):
+                fh.seek(port)
+                fh.write(bytes([val & 0xFF]))
+
+            def enter(sio):
+                for v in (0x87, 0x01, 0x55, 0x55):
+                    wb(sio, v)
+
+            def leave(sio):
+                wb(sio, 0x02)
+                wb(sio + 1, 0x02)
+
+            def cfg_read(sio, reg):
+                wb(sio, reg)
+                return rb(sio + 1)
+
+            if _IT87_DIRECT_PORT is None:
+                for sio in (0x2E, 0x4E):
+                    try:
+                        enter(sio)
+                        chip = (cfg_read(sio, 0x20) << 8) | cfg_read(sio, 0x21)
+                        leave(sio)
+                    except Exception:
+                        chip = 0
+                    if chip != 0x8613:
+                        continue
+                    try:
+                        enter(sio)
+                        wb(sio, 0x07)      # 选择逻辑设备
+                        wb(sio + 1, 0x04)  # LDN4 = 硬件监控
+                        act = cfg_read(sio, 0x30)
+                        hi = cfg_read(sio, 0x60)
+                        lo = cfg_read(sio, 0x61)
+                        leave(sio)
+                    except Exception:
+                        continue
+                    if not act & 0x01:
+                        continue
+                    base = (hi << 8) | lo
+                    if not base:
+                        continue
+                    # IT8613E 从 base+5 访问寄存器；同时保留 base 兼容其它芯片
+                    for idx in (base + 5, base):
+                        try:
+                            if _it87_port_byte(fh, idx, 0x58) == 0x90:
+                                _IT87_DIRECT_PORT = (idx, idx + 1, base)
+                                break
+                        except Exception:
+                            continue
+                    if _IT87_DIRECT_PORT:
+                        break
+            if _IT87_DIRECT_PORT is None:
+                return fans
+            idx, _dat, _base = _IT87_DIRECT_PORT
+            # 风扇计数值：前 3 路 0x0d/0x0e/0x0f，高字节 0x18/0x19/0x1a；
+            # 后 2 路 0x80/0x82，高字节 0x81/0x83。16-bit 模式分频固定为 2。
+            fan_lo = (0x0D, 0x0E, 0x0F, 0x80, 0x82)
+            fan_hi = (0x18, 0x19, 0x1A, 0x81, 0x83)
+            for i in range(5):
+                lo = _it87_port_byte(fh, idx, fan_lo[i])
+                hi = _it87_port_byte(fh, idx, fan_hi[i])
+                raw = (hi << 8) | lo
+                # 0 = 无转速信号，0xffff = 通道未接/停转，都不当作有效转速
+                if raw == 0 or raw == 0xFFFF:
+                    continue
+                rpm = int(1350000 / (raw * 2))
+                if rpm <= 0 or rpm > 30000:
+                    continue
+                fans.append({"name": "IT8613E 风扇 %d" % (i + 1), "rpm": rpm,
+                             "chip": "it8613e-direct", "num": str(i + 1)})
+        except Exception:
+            pass
+        finally:
+            try:
+                fh.close()
+            except Exception:
+                pass
+    return fans
+
+
+def _it87_direct_volts():
+    """IT8613E 电压直读：11mV/格，VSB/Vbat/AVCC3 三路为 22mV/格。
+
+    内核 it87 驱动不认识 0x8613，sensors 读不到这些电压；这里只读寄存器，
+    标签用「主板电压 N」表示，避免把未公开的引脚定义猜成 +12V/+5V。
+    """
+    global _IT87_DIRECT_PORT
+    if not RUNTIME.get("fan_driver_probe", True):
+        return []
+    if not is_linux() or not _is_x86_arch():
+        return []
+    if _IT87_DIRECT_PORT is None:
+        _it87_direct_fans()  # 复用它的芯片识别与端口探测
+    if _IT87_DIRECT_PORT is None:
+        return []
+    volts = []
+    with _IT87_DIRECT_LOCK:
+        try:
+            fh = open("/dev/port", "r+b", buffering=0)
+        except Exception:
+            return volts
+        try:
+            idx = _IT87_DIRECT_PORT[0]
+            # IT8613E：in3/in6 未使用；in7=VSB、in8=Vbat 为内部缩放通道。
+            # in9 的寄存器在不同 BIOS 配置下含义不固定，读数不可靠，不展示。
+            channels = ((0, 0x20, False), (1, 0x21, False), (2, 0x22, False),
+                        (4, 0x24, False), (5, 0x25, False),
+                        (7, 0x27, True), (8, 0x2F, True))
+            for num, reg, scaled in channels:
+                raw = _it87_port_byte(fh, idx, reg)
+                if raw <= 0:
+                    continue
+                mv = raw * (22 if scaled else 11)
+                if mv > 20000:
+                    continue
+                volts.append({"name": "主板电压 %d" % num,
+                              "value": round(mv / 1000.0, 3)})
+        except Exception:
+            pass
+        finally:
+            try:
+                fh.close()
+            except Exception:
+                pass
+    return volts
 
 
 def _pwm_fans():
@@ -15641,7 +15836,8 @@ class MonitorApp:
         用户在前端打开后贴出结果，即可精准定位风扇通道。"""
         diag = {"hwmon": [], "lsmod_it87": False, "lsmod_nct6775": False,
                 "dev_port": False, "superio_chip": _SUPERIO_STATE.get("chip", ""),
-                "cooling_devices": []}
+                "cooling_devices": [],
+                "it87_direct": {"base": None, "index_port": None, "fans": [], "volts": []}}
         base = "/sys/class/hwmon"
         if os.path.isdir(base):
             try:
@@ -15671,6 +15867,15 @@ class MonitorApp:
         except Exception:
             pass
         diag["dev_port"] = os.path.exists("/dev/port")
+        # issue #46：IT8613E 直读通道的实际端口与读数
+        try:
+            diag["it87_direct"]["fans"] = _it87_direct_fans()
+            diag["it87_direct"]["volts"] = _it87_direct_volts()
+            if _IT87_DIRECT_PORT:
+                diag["it87_direct"]["base"] = hex(_IT87_DIRECT_PORT[2])
+                diag["it87_direct"]["index_port"] = hex(_IT87_DIRECT_PORT[0])
+        except Exception:
+            pass
         tbase = "/sys/class/thermal"
         if os.path.isdir(tbase):
             try:

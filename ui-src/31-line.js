@@ -61,7 +61,7 @@ class LineChart {
     const o = this.opt, all = this.cols.flat();
     const empty = !all.length;
     this.emptyEl.hidden = !empty; this.svg.style.visibility = empty ? 'hidden' : '';
-    if (empty) { setText(this.emptyEl, this._sig === undefined ? '正在加载历史…' : (o.empty && o.empty()) || '暂无数据'); this.X = null; this.cols.forEach((c, i) => this.setLegend(i, null)); return; }
+    if (empty) { setHTML(this.emptyEl, this._sig === undefined ? '正在加载历史…' : (o.empty && o.empty()) || '暂无数据'); this.X = null; this.cols.forEach((c, i) => this.setLegend(i, null)); return; }
     if (!w || !h) return;
     const L = this.L = o.yTick ? 40 : 8, R = 4, T = 10, B = 22;
     const PW = this.PW = w - L - R, PH = this.PH = h - T - B;

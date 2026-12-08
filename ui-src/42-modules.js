@@ -243,7 +243,7 @@ function updateThermo(root, list) {
 }
 const scaleHTML = `<div class="thermo-scale"><span></span><div>${[20, 40, 60, 80, 100].map(v => `<span style="left:${tPos(v)}%">${v}°</span>`).join('')}</div><span></span></div>`;
 const fanName = f => String(f.name || '风扇');
-const NO_FAN = '已适配标准 hwmon、SuperIO 驱动自动加载（it87 / nct6775）、IPMI/BMC、ThinkPad ACPI、0xA20 硬件监控邮箱与 PWM 档位降级；仍无数值通常表示该机型固件未向系统开放风扇数据，或内核缺少对应驱动模块。带 BMC 的主机可安装 ipmitool 后自动识别。';
+const NO_FAN = '已适配标准 hwmon、SuperIO 驱动自动加载（it87 / nct6775）、ITE IT8613E 寄存器直读、IPMI/BMC、ThinkPad ACPI、0xA20 硬件监控邮箱与 PWM 档位降级；仍无数值通常表示该机型固件未向系统开放风扇数据，或内核缺少对应驱动模块。带 BMC 的主机可安装 ipmitool 后自动识别。';
 defineModule({
   id: 'thermal', page: 'overview', dc: 'temp', kicker: 'THERMAL', title: '温度与散热', dek: '温度测点、风扇与电压',
   actions: () => detailBtn('temp'),
