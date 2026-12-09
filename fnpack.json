@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.28/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.29/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,23 @@
             "is_docker": false,
             "service_port": "8777",
             "releases": {
+                "2.42.29": {
+                    "changelog": "v2.42.29 排除同网段（内网）流量开关（Issue #41）+ 通用单包<br>① 新增「排除同网段（内网）流量」独立开关：通过 conntrack 旁路统计「本机 ↔ 本网段互访」字节（NAS ↔ 路由器 / 笔记本 / Jellyfin 客户端等），从今日 / 本月 / 开机累计中扣掉<br>② 多网卡自适应：自动识别物理网卡实际子网掩码（/24 /22 /16 均可），跳过 Docker / VPN / 虚拟网卡网段，只认 RFC1918 私网，公网直连不误扣<br>③ 零依赖降级：首次开启自动 modprobe nf_conntrack 并开启 acct 计数；内核不支持时开关自动失效、老行为不变<br>④ 安装包改为通用单包：platform=all，x86 与 arm64 通装，不再区分 -x86.fpk / -arm.fpk",
+                    "updated_at": "2026-12-09T12:00:00+08:00",
+                    "os_min_version": "0.9.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.29/fnmonitor-2.42.29.fpk",
+                            "sha256": "e2b697c0949727e81eb00be919d4ab2f0fc57a36f10f803242ccbfa327d92d86",
+                            "size": 790655
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.29/fnmonitor-2.42.29.fpk",
+                            "sha256": "e2b697c0949727e81eb00be919d4ab2f0fc57a36f10f803242ccbfa327d92d86",
+                            "size": 790655
+                        }
+                    }
+                },
                 "2.42.28": {
                     "changelog": "v2.42.28 FN EVO 4 (IT8613E) 风扇与电压直读（Issue #46，PR #51 感谢 @prcyu）<br>① 主线 it87 驱动不识别芯片 ID 0x8613，hwmon 永远为空；新增只读 SuperIO 监控寄存器直读（LDN4 基址+5=0x0a35），不修改控制寄存器，不影响风扇控制<br>② 风扇 16-bit 计数寄存器分频固定 2，电压 11mV/格、VSB/Vbat 22mV/格<br>③ 电压通道标记为「主板电压 N」<br>④ /api/fan_diag 诊断接口补充直读端口与读数<br>⑤ 修复前端「查看诊断数据」链接被当作纯文本显示（setText→setHTML）",
                     "updated_at": "2026-12-08T12:00:00+08:00",

@@ -40,6 +40,7 @@
    "retention_days": "number",
    "threshold_notify": "number",
    "traffic_exclude_bridge": "number",
+   "traffic_exclude_lan": "number",
    "ui_file": "str",
    "update_autocheck": "number",
    "update_autoclean": "number",
@@ -77,6 +78,7 @@
    }
   ],
   "exclude_bridge": "bool",
+  "exclude_lan": "bool",
   "missing": "str",
   "power_source": "str",
   "rate": "number",
@@ -170,6 +172,7 @@
    "retention_days": "number",
    "threshold_notify": "number",
    "traffic_exclude_bridge": "number",
+   "traffic_exclude_lan": "number",
    "update_autocheck": "number",
    "update_autoclean": "number",
    "update_autodownload": "number",
@@ -264,7 +267,8 @@
  },
  "/api/traffic": {
   "config": {
-   "exclude_bridge": "bool"
+   "exclude_bridge": "bool",
+   "exclude_lan": "bool"
   },
   "containers": "list",
   "ifaces": "list",

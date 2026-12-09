@@ -3,14 +3,14 @@
 # 飞牛监控 fnMonitor
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.42.28-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.42.29-blue">
   <img alt="fnOS" src="https://img.shields.io/badge/fnOS-x86%20%7C%20arm64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-orange">
 </p>
 
 飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（企业微信 / 钉钉 / 飞书 / Bark / PushPlus / 企业微信应用 / Webhook 共 7 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
 
-- 当前版本：**v2.42.28**
+- 当前版本：**v2.42.29**
 - 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）、**[prcyu](https://github.com/prcyu)**（FN EVO 4 / IT8613E 风扇与电压寄存器直读）
 - 适用平台：fnOS **x86 + arm64**（最低系统版本 0.9.0）
 - 默认端口：**8777**（可改）
@@ -73,7 +73,7 @@ https://github.com/MisiteQ/FnDepot
 
 ### 方式二：手动安装 FPK
 
-1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 按 NAS 架构下载：`fnmonitor-2.42.28-x86.fpk`（x86 机型）或 `fnmonitor-2.42.28-arm.fpk`（arm64 机型）
+1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载：`fnmonitor-2.42.29.fpk`（通用包，x86 / arm64 通装）
 2. 飞牛 OS → **应用中心** → 左下角 **手动安装** → 选择 fpk 文件
 3. 安装后从桌面打开 **飞牛监控**，或直接访问 `http://<NAS_IP>:8777`
 
@@ -83,10 +83,9 @@ https://github.com/MisiteQ/FnDepot
 
 需要安装 [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) 命令行工具（Windows 下也可直接把 `fnpack.exe` 放到项目根目录，打包脚本会优先使用）。
 
-构建脚本会自动读取 `manifest` 中的版本号，**一次构建同时产出带版本号的双架构安装包**：
+构建脚本会自动读取 `manifest` 中的版本号，**一次构建产出一个通用单包（platform=all）**：
 
-- `fnmonitor-<版本>-x86.fpk`（x86 机型）
-- `fnmonitor-<版本>-arm.fpk`（arm64 机型）
+- `fnmonitor-<版本>.fpk`（通用包，x86 / arm64 通装）
 
 ### Windows（PowerShell 5+）
 
@@ -101,7 +100,7 @@ https://github.com/MisiteQ/FnDepot
 bash build.sh
 ```
 
-> 打包过程中脚本会临时切换 `manifest` 的 `platform` 字段分别构建，结束后自动恢复原值；发布新版本时只需修改 `manifest` 的 `version` 与 `changelog` 后重新执行脚本。
+> 打包过程中脚本会临时把 `manifest` 的 `platform` 字段改为 `all`（通用单包），结束后自动恢复原值；发布新版本时只需修改 `manifest` 的 `version` 与 `changelog` 后重新执行脚本。
 
 ## 📁 项目结构
 
@@ -115,7 +114,7 @@ app/www/index.html      前端：单文件面板（构建产物，请勿直接�
 ui-src/                 前端源码（修改后执行 sh tools/build_ui.sh 生成 index.html）
 tools/                  前端构建脚本与图标源文件
 tests/                  回归测试（python -m unittest discover -s tests -v）
-build.ps1 / build.sh    Windows / Linux 双架构打包脚本
+build.ps1 / build.sh    Windows / Linux 通用单包打包脚本
 make_icon.py            应用图标生成（不覆盖已有图标）
 ```
 
@@ -174,6 +173,7 @@ fnmonitor 不直接接管 USB，而是只读 fnOS「UPS 电源管理」已经启
 
 | 版本      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v2.42.29 | **🌐 排除同网段（内网）流量开关（Issue #41）+ 📦 通用单包**（感谢 [@junyi5d](https://github.com/junyi5d) 反馈）<br><br>① **新增「排除同网段（内网）流量」独立开关**：在「排除 Docker 网桥流量」之外，通过 conntrack 旁路统计「本机 ↔ 本网段互访」字节（NAS ↔ 路由器 / 笔记本 / Jellyfin 客户端等），从今日 / 本月 / 开机累计中扣掉，让流量数字更接近真实外网用量<br>② **多网卡自适应**：自动识别物理网卡实际子网掩码（/24 /22 /16 均可），跳过 Docker / VPN / 虚拟网卡网段，只认 RFC1918 私网（10/8、172.16/12、192.168/16），公网直连不误扣<br>③ **零依赖降级**：首次开启自动 `modprobe nf_conntrack` 并开启 `nf_conntrack_acct` 字节计数；内核不支持时开关自动失效、老行为不变<br>④ **📦 安装包改为通用单包**：`platform=all`，x86 与 arm64 通装，不再区分 `-x86.fpk` / `-arm.fpk` 两个产物（fnmonitor 是纯 Python 无原生二进制，合并零成本） |
 | v2.42.28 | **🌀 FN EVO 4 (IT8613E) 风扇与电压直读（Issue #46）**（感谢 [@prcyu](https://github.com/prcyu) 实机排查与 PR #51）<br><br>① **IT8613E 寄存器直读**：主线 `it87` 驱动不识别芯片 ID `0x8613`，hwmon 永远为空。新增 `_it87_direct_fans()` / `_it87_direct_volts()` 在 x86 + root 下只读 SuperIO 监控寄存器（LDN4 基址 + 5 = `0x0a35`），绕过内核驱动取风扇转速与电压，不修改任何控制寄存器，不影响风扇控制<br>② **风扇通道** 16-bit 计数寄存器（`0x0d/0x0e/0x0f` + `0x18/0x19/0x1a`），分频固定为 2；电压 11mV/格、VSB/Vbat 22mV/格<br>③ **电压通道** 标记为「主板电压 N」，避免把未公开引脚猜成 +12V/+5V<br>④ `/api/fan_diag` 诊断接口补充直读端口与读数<br>⑤ 修复前端「查看诊断数据」链接被当作纯文本显示的问题（`setText` → `setHTML`） |
 | v2.42.27 | **🚨 紧急修复 ARM 版启动即死机（Issue #49）**<br><br>① **SuperIO 探测 / EC 邮箱探测严格限定 x86**（Issue #49）：ARM（RK3399 / RK3588）上 `/dev/port` 的 read 是直接访问低 64KB 物理内存（而非 x86 IO 端口语义），RK3399 低地址是保留区，一读写就总线挂死 → DesignWare 硬件看门狗 1 分钟静默硬复位整台机器。现 ARM 上绝不打开 `/dev/port`<br>② **fpk 包内 bash 脚本统一为 LF 行尾**（Issue #49）：`cmd/main`、`install_callback`、`config_callback`、`upgrade_callback` 原本全是 CRLF，appcenter 执行 `main start` 直接 `$'\r': command not found` 语法报错。新增 `.gitattributes` 永久锁定 `cmd/*` / `manifest` / `app/server.py` / `ui-src/*` 为 LF，杜绝 Windows 仓库再污染<br>③ Issue #46 诊断结论：EVO 4 N150 的 `/sys/class/hwmon/*` 下没有任何 `fan*_input` 文件，说明内核层未注册风扇通道（不是软件采集问题）；建议手动 `modprobe it87 force_id=0x8613` 验证 |
 | v2.42.26 | **🎮 显卡功耗彻底稳定 + 🌀 EVO 4 风扇放宽 + 🧹 更新包自动清理（Issue #36 / #46 / #48）**（感谢 [@junyi5d](https://github.com/junyi5d)、[@prcyu](https://github.com/prcyu) 持续反馈）<br><br>① **🎮 显卡功耗彻底稳定**：util/power_w 暂时读不到时按 `0.1×TDP` 空闲底座兜底，不再整体回退满 TDP（解决老 Radeon 540X 一会儿 4W 一会儿 40W 跳变）<br>② **📏「估算参数」长名称不撑页面**：dt 允许换行（Issue #36）<br>③ **🔘「去设置」按钮移除**（Issue #36：跳转一直错位，按用户建议直接干掉）<br>④ **🃏 显卡按钮合并**：删掉「重新检测」，「🔍 自动检测显卡」本身强制刷新 PCI 缓存；硬盘与显卡按钮顺序统一为「自动检测在前、添加在后」<br>⑤ **📈 趋势图新增显卡 / 硬盘 / 其他板卡 3 条分项功耗曲线**<br>⑥ **🌀 EVO 4 N150 风扇检测放宽**（Issue #46）：ACPI EC / hwmon 路径允许 RPM=0 / PWM=0 的低速通道收录，不再被当作「未检测到风扇」<br>⑦ **🧹 新增「安装后自动清理旧安装包」开关**（Issue #48，默认开启）：升级成功后自动删除保存目录里的旧版本 fpk |

@@ -121,7 +121,7 @@ UPDATE_REPO = "MisiteQ/fnmonitor"          # GitHub 仓库：在线检查更新 
 UPDATE_CHECK_INTERVAL = 6 * 3600           # 自动更新检查周期（6 小时）
 # 下载加速：直连 GitHub 下载域在国内常不可达，失败后自动依次尝试公共加速镜像
 GH_MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/", "https://gh.llkk.cc/"]
-DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "update_autoclean": 1, "traffic_exclude_bridge": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "url", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}
+DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "update_autoclean": 1, "traffic_exclude_bridge": 0, "traffic_exclude_lan": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "url", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}
 # 提醒阈值（v2.18.0 新增）：前端「设置 → 提醒阈值」写入 ui.json 的 thresholds 字段，
 # 界面着色 / 趋势阈值线 / 首页结论与健康报告共用同一口径。键 → (默认值, 最小, 最大)
 THRESHOLD_SPEC = {
@@ -8804,6 +8804,155 @@ def read_net_dev():
     return out
 
 
+# ---------------------------------------------------------------------------
+# Conntrack 旁路采集：从 /proc/net/nf_conntrack 汇总「同网段」流量字节
+# ---------------------------------------------------------------------------
+# 用途：Issue #41——/proc/net/dev 是网卡粒度，物理主网卡上内网互访（NAS ↔ 路由器 /
+# 笔记本 / Jellyfin 客户端）与外网流量混在一起无法区分。当用户开启「排除内网流量」开关
+# 时，我们用 conntrack 每条连接的 [orig] 方向字节计数，把「本机↔同网段对端」的累计字节
+# 求差，再从总流量里扣掉。
+#
+# 依赖：内核需加载 nf_conntrack 模块。fnOS 默认未加载——首次读取时尝试 modprobe，失败则
+# 静默降级（开关形同未开，老行为不变）。文件不存在时同样降级。
+#
+# 输出：{"rx_lan": int, "tx_lan": int, "ok": bool}
+#   rx_lan = 所有「对端 IPv4 与本机任一 IPv4 同 /24 网段」的连接 orig 方向 replies
+#            包字节之和（replies = 反方向回到本机，对应本机 RX）
+#   tx_lan = 同上连接 orig 方向 original 包字节之和（orig 出去，对应本机 TX）
+#   ok = False 表示 conntrack 不可用，调用方应忽略这两个数
+_CONNTRACK_PROBE_STATE = {"tried": False, "available": False}
+
+
+def _try_load_conntrack():
+    """启动后首次调用时尝试 modprobe nf_conntrack 并开启 nf_conntrack_acct；失败不抛异常。
+
+    /proc/net/nf_conntrack 默认不含 nbytes 字段——必须开 acct 才有字节计数。
+    任何一步失败都静默降级（开关形同未开，老行为不变）。
+    """
+    if _CONNTRACK_PROBE_STATE["tried"]:
+        return
+    _CONNTRACK_PROBE_STATE["tried"] = True
+    try:
+        if not os.path.exists("/proc/net/nf_conntrack"):
+            # modprobe 在 fnOS 上无需密码（root 跑）；失败也无所谓
+            subprocess.run(["modprobe", "-q", "nf_conntrack"],
+                           timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+    # 开启 acct（每命名空间可写）。文件不存在 = 模块未加载，跳过即可。
+    try:
+        acct_paths = ("/proc/sys/net/netfilter/nf_conntrack_acct",
+                      "/proc/sys/net/ipv4/netfilter/nf_conntrack_acct")
+        for p in acct_paths:
+            if os.path.exists(p):
+                with open(p, "w") as f:
+                    f.write("1\n")
+                break
+    except Exception:
+        pass
+    _CONNTRACK_PROBE_STATE["available"] = os.path.exists("/proc/net/nf_conntrack")
+
+
+def _local_ips_and_lan_nets():
+    """返回 (本机 IPv4 集合, 本网段 ip_network 集合)。
+
+    规则：
+    - 只看物理网卡（跳过 VIRT_IFACE_PREFIXES：docker / veth / br- / virbr / tun / tap / vnet / wg 等）——
+      容器与 VPN 网段不与「内网互访」混为一谈（Docker 流量由「排除 Docker 网桥」开关负责）
+    - 尊重接口实际子网掩码（/24 /22 /16 等），不硬截 /24——用户可能跨 0-3 段或更大
+    - 仅保留 RFC1918 私网（10/8、172.16/12、192.168/16）——公网直连网段不视为内网
+    """
+    ips = set()
+    nets = set()
+    try:
+        out, _ = run_cmd(["ip", "-o", "addr", "show"], timeout=5)
+    except Exception:
+        out = ""
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 4 or parts[2] != "inet":
+            continue
+        iface = parts[1].rstrip(":")
+        if iface.startswith(VIRT_IFACE_PREFIXES):
+            continue
+        cidr = parts[3]
+        try:
+            net = ipaddress.ip_network(cidr, strict=False)
+            ip = ipaddress.ip_address(cidr.split("/")[0])
+        except Exception:
+            continue
+        if net.is_loopback or net.is_link_local or net.is_multicast:
+            continue
+        if not net.is_private:
+            # 公网直连（如 NAS 拨号拿到公网 IP）不存在「内网互访」概念，跳过
+            continue
+        ips.add(ip)
+        nets.add(net)
+    return ips, nets
+
+
+def read_conntrack_lan_bytes():
+    """读 /proc/net/nf_conntrack，返回 (rx_lan, tx_lan, ok)。
+
+    行格式（acct=1 时）：
+      ipv4 2 tcp 6 299 ESTABLISHED src=<S> dst=<D> sport=.. dport=.. packets=N bytes=N
+      [UNREPLIED] src=<D> dst=<S> sport=.. dport=.. packets=N bytes=N
+
+    - 第一段 src/dst 是 orig 方向（本机出 → tx 字节）
+    - 第二段 src/dst 是 replies 方向（回到本机 → rx 字节）
+    - 「对端 IP」= src/dst 中不属于本机 IP 的那一端
+    - 仅当对端落在本网段（RFC1918 私网、物理网卡直连）时才计入
+    """
+    _try_load_conntrack()
+    if not os.path.exists("/proc/net/nf_conntrack"):
+        return 0, 0, False
+    local_ips, lan_nets = _local_ips_and_lan_nets()
+    if not lan_nets:
+        return 0, 0, False
+    rx_lan = tx_lan = 0
+    try:
+        txt = read_text("/proc/net/nf_conntrack")
+    except Exception:
+        return 0, 0, False
+    if not txt:
+        return 0, 0, False
+    for line in txt.splitlines():
+        m = re.search(r"src=(\S+)\s+dst=(\S+)", line)
+        if not m:
+            continue
+        try:
+            src_ip = ipaddress.ip_address(m.group(1))
+            dst_ip = ipaddress.ip_address(m.group(2))
+        except Exception:
+            continue
+        if src_ip.version != 4 or dst_ip.version != 4:
+            continue
+        # 对端 IP = src/dst 中不属于本机 IP 的那一端
+        if src_ip in local_ips and dst_ip not in local_ips:
+            peer_ip = dst_ip
+        elif dst_ip in local_ips and src_ip not in local_ips:
+            peer_ip = src_ip
+        else:
+            # 两端都本机（lo 类）或都非本机（不应出现），跳过
+            continue
+        # 对端是否在本网段
+        if not any(peer_ip in net for net in lan_nets):
+            continue
+        # orig 方向 bytes（本机出 → tx）
+        mo = re.search(r"bytes=(\d+)", line)
+        orig_bytes = int(mo.group(1)) if mo else 0
+        # replies 段是后续的 src=... dst=... bytes=...；抓第二段 bytes
+        rep_bytes = 0
+        if mo:
+            tail = line[mo.end():]
+            mr = re.search(r"bytes=(\d+)", tail)
+            if mr:
+                rep_bytes = int(mr.group(1))
+        tx_lan += orig_bytes
+        rx_lan += rep_bytes
+    return rx_lan, tx_lan, True
+
+
 def collect_net(prev, prev_ts, now):
     """计算各接口速率。prev: 上次 net_dev；返回 (最新快照, 用于下一次的 prev)。"""
     cur = read_net_dev()
@@ -11855,6 +12004,17 @@ class History:
                     else:
                         add(dk(t), key, 0.0)   # 首个采样：只标记「有数据」，没有基准不计增量
                     pv = v
+        # Conntrack 同网段旁路累计字节（rx_lan / tx_lan）—— 开关开启时才有数据
+        for metric, key in (("net_rx_lan_bytes", "rx_lan"), ("net_tx_lan_bytes", "tx_lan")):
+            p = prev_row(metric)
+            pv = p[1] if p else None
+            for t, v in rows(metric):
+                if pv is not None:
+                    d = v - pv
+                    add(dk(t), key, d if d >= 0 else v)
+                else:
+                    add(dk(t), key, 0.0)
+                pv = v
         return acc
 
     def archive_daily(self, target, default_dt=60):
@@ -12429,6 +12589,7 @@ class Collector(threading.Thread):
             # ---- 网卡累计字节/丢包/错误（历史维度，用于流量周期汇总） ----
             virt_prefixes = VIRT_IFACE_PREFIXES
             exclude_bridge = bool(self.config.get("traffic_exclude_bridge", 0))
+            exclude_lan = bool(self.config.get("traffic_exclude_lan", 0))
             for it in ifaces:
                 iname = it["iface"]
                 is_virt = iname.startswith(virt_prefixes)
@@ -12438,6 +12599,15 @@ class Collector(threading.Thread):
                 rows.append((now, "net_tx_bytes:" + iname, float(it["tx_bytes"])))
                 rows.append((now, "net_drop:" + iname, float(it.get("rx_drop", 0) + it.get("tx_drop", 0))))
                 rows.append((now, "net_err:" + iname, float(it.get("rx_errs", 0) + it.get("tx_errs", 0))))
+            # ---- Conntrack 同网段累计字节（仅在开关开启时采集，旁路统计内网流量） ----
+            if exclude_lan:
+                try:
+                    lan_rx, lan_tx, lan_ok = read_conntrack_lan_bytes()
+                    if lan_ok:
+                        rows.append((now, "net_rx_lan_bytes", float(lan_rx)))
+                        rows.append((now, "net_tx_lan_bytes", float(lan_tx)))
+                except Exception:
+                    pass
             if temps.get("cpu"):
                 rows.append((now, "temp", _r2(temps["cpu"])))
             if temps.get("system"):
@@ -15701,7 +15871,7 @@ class MonitorApp:
             self._weather_cache = None  # 位置变化后清缓存
         onoff = lambda x: 1 if str(x).lower() in ("1", "true", "on") else 0
         for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "update_autoclean",
-                  "traffic_exclude_bridge",
+                  "traffic_exclude_bridge", "traffic_exclude_lan",
                   "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe", "fan_driver_probe",
                   "disk_scan_enabled", "disk_scan_notify", "threshold_notify"):
             if k in data:
@@ -15905,12 +16075,24 @@ class MonitorApp:
         ifaces = snap.get("net", [])
         virt_prefixes = VIRT_IFACE_PREFIXES
         exclude_bridge = bool(self.config.get("traffic_exclude_bridge", 0))
+        exclude_lan = bool(self.config.get("traffic_exclude_lan", 0))
         # 实时速率汇总
         total_rx_rate = sum(it.get("rx_rate", 0) for it in ifaces)
         total_tx_rate = sum(it.get("tx_rate", 0) for it in ifaces)
         # 开机累计（/proc/net/dev 计数器开机归零，当前值即开机以来累计）
         boot_rx = sum(it.get("rx_bytes", 0) for it in ifaces if it["iface"] != "lo" and not (it["iface"].startswith(virt_prefixes) and exclude_bridge))
         boot_tx = sum(it.get("tx_bytes", 0) for it in ifaces if it["iface"] != "lo" and not (it["iface"].startswith(virt_prefixes) and exclude_bridge))
+        # 同网段旁路累计（conntrack 实时值；仅开关开启且模块可用时才有意义）
+        lan_rx_cum = lan_tx_cum = 0
+        lan_ok = False
+        if exclude_lan:
+            try:
+                lan_rx_cum, lan_tx_cum, lan_ok = read_conntrack_lan_bytes()
+            except Exception:
+                lan_ok = False
+        if lan_ok:
+            boot_rx = max(0, boot_rx - lan_rx_cum)
+            boot_tx = max(0, boot_tx - lan_tx_cum)
         # 今日/本月周期汇总：从历史累计字节计算差值
         import datetime
         _now = datetime.datetime.now()
@@ -15946,6 +16128,29 @@ class MonitorApp:
             month_rx = _period_totals("net_rx_bytes:", month_sec)
             month_tx = _period_totals("net_tx_bytes:", month_sec)
             totals_basis = "history"
+        # 开启「排除内网流量」时，从今日/本月累计中减去同网段旁路字节增量
+        if exclude_lan and lan_ok:
+            _db = self.collector.db
+            def _lan_period(cutoff):
+                lr = lt = 0.0
+                for metric in ("net_rx_lan_bytes", "net_tx_lan_bytes"):
+                    fl = _db.first_last(metric, cutoff)
+                    if fl:
+                        d = max(0, fl[1] - fl[0])
+                        if "rx" in metric:
+                            lr += d
+                        else:
+                            lt += d
+                return lr, lt
+            try:
+                lr_t, lt_t = _lan_period(today_start)
+                today_rx = max(0, today_rx - lr_t)
+                today_tx = max(0, today_tx - lt_t)
+                lr_m, lt_m = _lan_period(month_start)
+                month_rx = max(0, month_rx - lr_m)
+                month_tx = max(0, month_tx - lt_m)
+            except Exception:
+                pass
         # 容器流量 TOP
         containers = []
         docker_data = snap.get("docker", {})
@@ -15974,7 +16179,7 @@ class MonitorApp:
                 "basis": totals_basis,
             },
             "containers": containers[:20],
-            "config": {"exclude_bridge": exclude_bridge},
+            "config": {"exclude_bridge": exclude_bridge, "exclude_lan": exclude_lan and lan_ok},
         }
         self._traffic_cache = result
         self._traffic_ts = now
@@ -16081,6 +16286,7 @@ class MonitorApp:
         rate = float(self.config.get("power_rate_yuan", 0.6) or 0)
         periods = sanitize_price_periods(self.config.get("power_price_periods"))
         exclude_bridge = bool(int(self.config.get("traffic_exclude_bridge", 0) or 0))
+        exclude_lan = bool(int(self.config.get("traffic_exclude_lan", 0) or 0))
         now = time.time()
         start = History._day_start(now)
         out = []
@@ -16090,11 +16296,14 @@ class MonitorApp:
             kwh = d.get("kwh") if "power_s" in d else None
             hourly = {h: d.get("kwh@%02d" % h) for h in range(24)}
             cost = day_cost(kwh, hourly, periods, rate) if kwh is not None else None
-            has_net = any(k in d for k in ("rx_phys", "tx_phys", "rx_virt", "tx_virt"))
+            has_net = any(k in d for k in ("rx_phys", "tx_phys", "rx_virt", "tx_virt", "rx_lan", "tx_lan"))
             rx = tx = None
             if has_net:
                 rx = d.get("rx_phys", 0.0) + (0.0 if exclude_bridge else d.get("rx_virt", 0.0))
                 tx = d.get("tx_phys", 0.0) + (0.0 if exclude_bridge else d.get("tx_virt", 0.0))
+                if exclude_lan:
+                    rx = max(0.0, rx - d.get("rx_lan", 0.0))
+                    tx = max(0.0, tx - d.get("tx_lan", 0.0))
             n = d.get("cpu_n") or 0
             out.append({
                 "day": day,
@@ -16109,7 +16318,7 @@ class MonitorApp:
                 "cpu_max": round(d["cpu_max"], 1) if n and "cpu_max" in d else None,
             })
         return {"days": out, "rate": rate, "today": out[-1]["day"] if out else None,
-                "exclude_bridge": exclude_bridge, "missing": "null",
+                "exclude_bridge": exclude_bridge, "exclude_lan": exclude_lan, "missing": "null",
                 "archived_until": meta.get("archived_until"),
                 "power_source": (self.collector.get_snapshot().get("power") or {}).get("source")}
 
@@ -17016,7 +17225,7 @@ def load_config(data_dir):
                 pass
     # 开关类（在线更新 / 流量 / 休眠保护 / 上月汇总 / 鉴权 / EC 风扇探测 / 硬盘巡检）必须随配置恢复
     for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "update_autoclean",
-              "traffic_exclude_bridge",
+              "traffic_exclude_bridge", "traffic_exclude_lan",
               "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe", "fan_driver_probe",
               "disk_scan_enabled", "disk_scan_notify", "threshold_notify"):
         if k in user:

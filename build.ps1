@@ -92,16 +92,15 @@ if (-not $version) {
 Write-Host "版本号: $version" -ForegroundColor Green
 
 try {
-    Write-Host "[5/5] 分别打包 x86 / arm ..." -ForegroundColor Cyan
-    foreach ($plat in @("x86", "arm")) {
-        $swapped = [regex]::Replace($orig, '(?m)^platform=.*$', "platform=$plat")
-        [System.IO.File]::WriteAllText($manifestPath, $swapped, $utf8NoBom)
-        & $fnpack build
-        if ($LASTEXITCODE -ne 0) { throw "fnpack build ($plat) 失败" }
-        $out = "fnmonitor-$version-$plat.fpk"
-        Move-Item -Force "fnmonitor.fpk" $out
-        Write-Host "  -> $out" -ForegroundColor Green
-    }
+    # 单包双架构：fnmonitor 是纯 Python 无原生二进制，platform=all 通装 x86/arm
+    Write-Host "[5/5] 打包通用包（platform=all）..." -ForegroundColor Cyan
+    $swapped = [regex]::Replace($orig, '(?m)^platform=.*$', "platform=all")
+    [System.IO.File]::WriteAllText($manifestPath, $swapped, $utf8NoBom)
+    & $fnpack build
+    if ($LASTEXITCODE -ne 0) { throw "fnpack build (all) 失败" }
+    $out = "fnmonitor-$version.fpk"
+    Move-Item -Force "fnmonitor.fpk" $out
+    Write-Host "  -> $out" -ForegroundColor Green
 }
 finally {
     # 无论成功与否，恢复源 manifest 的原始 platform
@@ -110,6 +109,5 @@ finally {
 
 Write-Host ""
 Write-Host "打包完成！" -ForegroundColor Green
-Write-Host "  fnmonitor-$version-x86.fpk （x86 机型）" -ForegroundColor Green
-Write-Host "  fnmonitor-$version-arm.fpk （arm64 机型）" -ForegroundColor Green
-Write-Host "在飞牛 OS 应用中心 -> 左下角"手动安装" -> 按架构选择 fpk 安装。" -ForegroundColor Green
+Write-Host "  fnmonitor-$version.fpk （通用包，x86 / arm64 通装）" -ForegroundColor Green
+Write-Host "在飞牛 OS 应用中心 -> 左下角「手动安装」-> 选择该 fpk 安装。" -ForegroundColor Green
