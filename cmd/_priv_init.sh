@@ -89,10 +89,9 @@ if [ -f "$SRC_UI_CFG" ]; then
     done
     # 动态存储池路径
     while IFS= read -r _mp; do
-        for _pool in "/$_mp/@appcenter/${APP_NAME}/ui/config"; do
-            _dst_dir="$(dirname "$_pool")"
-            [ -d "$_dst_dir" ] && cp -f "$SRC_UI_CFG" "$_pool" 2>/dev/null || true
-        done
+        _dst="/$_mp/@appcenter/${APP_NAME}/ui/config"
+        _dst_dir="$(dirname "$_dst")"
+        [ -d "$_dst_dir" ] && cp -f "$SRC_UI_CFG" "$_dst" 2>/dev/null || true
     done < <(awk '{print $2}' /proc/mounts 2>/dev/null | grep -E '^/vol')
 fi
 

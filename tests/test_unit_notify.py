@@ -32,6 +32,9 @@ class FakeDB:
     def disk_health_read(self):
         return self.rows
 
+    def disk_scan_log_add(self, ts, total, changed, summary):
+        pass
+
 
 def _mail_ch(enabled=0, **cfg):
     c = {"provider": "qq", "host": "smtp.qq.com", "port": 465, "secure": "ssl",
@@ -57,7 +60,7 @@ class NotifyCfgTest(unittest.TestCase):
         cfg = srv.notify_load(self.dir)
         self.assertEqual(cfg["channels"], [])
         self.assertEqual(cfg["hw_enabled"], 0)
-        self.assertEqual(cfg["notify_title_prefix"], "飞牛监控")
+        self.assertEqual(cfg["notify_title_prefix"], "fnMonitor")
 
     def test_save_public_masks_secrets(self):
         cfg, err = srv.notify_save(self.dir, {"channels": [

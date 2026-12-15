@@ -120,18 +120,32 @@ class ServerProcess:
             try:
                 st, _, _, _ = self.request("GET", "/api/auth/config", timeout=2)
                 if st == 200:
-                    return self
+                    break
             except OSError as e:
                 last = e
             time.sleep(0.1)
-        self.stop()
-        raise RuntimeError("server did not come up in %ss (%s):\n%s" % (timeout, last, self.log()))
+        else:
+            self.stop()
+            raise RuntimeError("server did not come up in %ss (%s):\n%s" % (timeout, last, self.log()))
+
+        # 新鉴权模型：未设口令时所有数据 API 返回 401。
+        # 测试启动后自动 setup 口令并登录，后续请求自动携带 cookie。
+        self.auth_cookie = None
+        try:
+            st, j, r, _ = self.request("POST", "/api/auth/setup",
+                                       {"password": "testpass123"},
+                                       {"Content-Type": "application/json", "X-FNM-Request": "1"}, timeout=5)
+            if st == 200 and j and j.get("ok"):
+                self.auth_cookie = cookie_of(r)
+        except Exception:
+            pass
+        return self
 
     def wait_collected(self, timeout=40):
         """Block until the collector's first tick is visible in /api/overview (cached up to 5 s)."""
         deadline = time.time() + timeout
         while time.time() < deadline:
-            st, j, _, _ = self.request("GET", "/api/overview")
+            st, j, _, _ = self.get("/api/overview")
             if st == 200 and j and "cpu" in j:
                 return j
             time.sleep(0.5)
@@ -193,15 +207,27 @@ class ServerProcess:
 
     def get(self, path, cookie=None, host=None, headers=None):
         h = dict(headers or {})
-        if cookie:
-            h["Cookie"] = "fnmp_sid=" + cookie
+        if cookie is not None:
+            # 显式传入 cookie（含空字符串=不携带）
+            if cookie:
+                h["Cookie"] = "fnmp_sid=" + cookie
+        else:
+            # 默认自动携带 auth_cookie
+            c = getattr(self, "auth_cookie", None)
+            if c:
+                h["Cookie"] = "fnmp_sid=" + c
         return self.request("GET", path, None, h, host=host)
 
     def post(self, path, body, cookie=None, headers=None, host=None):
         h = {"Content-Type": "application/json", "X-FNM-Request": "1"}
         h.update(headers or {})
-        if cookie:
-            h["Cookie"] = "fnmp_sid=" + cookie
+        if cookie is not None:
+            if cookie:
+                h["Cookie"] = "fnmp_sid=" + cookie
+        else:
+            c = getattr(self, "auth_cookie", None)
+            if c:
+                h["Cookie"] = "fnmp_sid=" + c
         return self.request("POST", path, body, h, host=host)
 
 
