@@ -28,19 +28,19 @@
             "service_port": "",
             "releases": {
                 "2.42.32": {
-                    "changelog": "v2.42.32 飞牛应用中心上架版：去 root 化 + 强制鉴权 + 统一网关适配<br>① 去 root 化：run_as=package，特权操作全部移至 install/upgrade 回调以 root 一次性执行，运行期降权到 fnmonitor 包用户<br>② 强制鉴权：所有 API 无例外鉴权，未设口令也返回 401；网关身份判定改为 X-Trim-* 请求头优先<br>③ 统一网关适配：ui/config 新增 control 字段，fnOS 自动物化网关路由<br>④ 回调脚本重构：_common.sh + _priv_init.sh 公共脚本抽取<br>⑤ virsh 修复：统一使用 qemu:///system 连接<br>⑥ APPSTORE_MODE 双模式：一次打包产出三个 fpk（x86/arm/appstore）",
+                    "changelog": "v2.42.32 飞牛应用中心上架版：去 root 化 + 强制鉴权 + 统一网关适配<br>① 去 root 化：run_as=package，特权操作全部移至 install/upgrade 回调以 root 一次性执行，运行期降权到 fnmonitor 包用户<br>② 强制鉴权：所有 API 无例外鉴权，未设口令也返回 401；网关身份判定改为 X-Trim-* 请求头优先<br>③ 统一网关适配：ui/config 新增 control 字段，fnOS 自动物化网关路由<br>④ 回调脚本重构：_common.sh + _priv_init.sh 公共脚本抽取<br>⑤ virsh 修复：统一使用 qemu:///system 连接<br>⑥ 内置自动更新已禁用：飞牛系统签名校验限制下，所有更新走应用中心或手动安装",
                     "updated_at": "2026-12-15T16:30:00+08:00",
                     "os_min_version": "1.2.0",
                     "packages": {
                         "x86": {
                             "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.32/fnmonitor-2.42.32-x86.fpk",
-                            "sha256": "d45668ef867ba5c338ee3393eeb196ecf5e03a788ed697044a260f948dacbc91",
-                            "size": 756989
+                            "sha256": "a06f8b744a300aec3ca1832801b94ee62629e2ebc29fc309062cb79d1c8476ec",
+                            "size": 756930
                         },
                         "arm": {
                             "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.32/fnmonitor-2.42.32-arm.fpk",
-                            "sha256": "8ff9a0df7c6d23541d86449746407ceceae4d174650d1920438f41186af13e1e",
-                            "size": 756992
+                            "sha256": "1b0d5023a884d461c56abfa7d939301795e0fd86da18fb08c21bb4c2130198bf",
+                            "size": 756930
                         }
                     }
                 },

@@ -132,11 +132,9 @@ UPDATE_DISABLED = True
 # fnOS 物化 ui/config 时强制 type=url + port=8777，不写 gateway_socket/prefix
 # 到 trim_sac.entry 表，导致 trim_http_cgi 不注册 /app/fnmonitor 反代 → 桌面 404。
 #
-# 商店 / 自分发切换不再手改源码，改由打包脚本注入环境变量：
-#   - build.ps1 / build.sh 打商店包时 export FNMON_APPSTORE=1
-#   - 打 GitHub 自分发包时 export FNMON_APPSTORE=0
-# 默认 True（商店版），避免漏设置时误把商店包做成非商店行为。
-APPSTORE_MODE = str(os.environ.get("FNMON_APPSTORE", "1")).strip().lower() not in ("0", "false", "no", "")
+# 商店 / 自分发切换：飞牛系统签名校验限制下所有包行为统一，硬编码 True。
+# 不再读取 FNMON_APPSTORE 环境变量，打包脚本也不再注入。
+APPSTORE_MODE = True
 # 下载加速：直连 GitHub 下载域在国内常不可达，失败后自动依次尝试公共加速镜像
 GH_MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/", "https://gh.llkk.cc/"]
 DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "update_autoclean": 1, "traffic_exclude_bridge": 0, "traffic_exclude_lan": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "iframe", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}

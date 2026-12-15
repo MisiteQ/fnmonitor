@@ -94,11 +94,10 @@ if (-not $version) {
 }
 Write-Host "版本号: $version" -ForegroundColor Green
 
-# 打包函数：切换 platform + 设置 FNMON_APPSTORE 环境变量 + fnpack build
+# 打包函数：切换 platform + fnpack build（所有包行为统一，无需环境变量）
 function Build-Package {
     param(
         [string]$Platform,
-        [string]$AppstoreMode,
         [string]$OutputName
     )
     $manifestContent = [System.IO.File]::ReadAllText($manifestPath, $utf8NoBom)
@@ -109,11 +108,9 @@ function Build-Package {
     Get-ChildItem (Join-Path $root "app") -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
-    $env:FNMON_APPSTORE = $AppstoreMode
-    Write-Host "  打包中: platform=$Platform, FNMON_APPSTORE=$AppstoreMode" -ForegroundColor Gray
+    Write-Host "  打包中: platform=$Platform" -ForegroundColor Gray
     & $fnpack build
     $exitCode = $LASTEXITCODE
-    Remove-Item Env:\FNMON_APPSTORE -ErrorAction SilentlyContinue
 
     if ($exitCode -ne 0) { throw "fnpack build ($Platform) 失败 (exit=$exitCode)" }
 
@@ -133,17 +130,17 @@ function Build-Package {
 try {
     Write-Host "[6/6] 打包三个版本..." -ForegroundColor Cyan
 
-    # 1) GitHub 自分发 x86 包：FNMON_APPSTORE=0（TCP+socket 双模式）
-    Write-Host "`n  === 1/3 GitHub 自分发 x86 ===" -ForegroundColor Cyan
-    Build-Package -Platform "x86" -AppstoreMode "0" -OutputName "fnmonitor-$version-x86.fpk"
+    # 1) x86 分发包
+    Write-Host "`n  === 1/3 x86 分发包 ===" -ForegroundColor Cyan
+    Build-Package -Platform "x86" -OutputName "fnmonitor-$version-x86.fpk"
 
-    # 2) GitHub 自分发 arm 包：FNMON_APPSTORE=0
-    Write-Host "`n  === 2/3 GitHub 自分发 arm ===" -ForegroundColor Cyan
-    Build-Package -Platform "arm" -AppstoreMode "0" -OutputName "fnmonitor-$version-arm.fpk"
+    # 2) arm 分发包
+    Write-Host "`n  === 2/3 arm 分发包 ===" -ForegroundColor Cyan
+    Build-Package -Platform "arm" -OutputName "fnmonitor-$version-arm.fpk"
 
-    # 3) 商店通用包：platform=all, FNMON_APPSTORE=1（默认，TCP 8777 + 网关）
+    # 3) 商店通用包（platform=all）
     Write-Host "`n  === 3/3 商店通用包 (appstore) ===" -ForegroundColor Cyan
-    Build-Package -Platform "all" -AppstoreMode "1" -OutputName "fnmonitor.appstore.fpk"
+    Build-Package -Platform "all" -OutputName "fnmonitor.appstore.fpk"
 
 } finally {
     # 无论成功与否，恢复源 manifest
@@ -152,9 +149,6 @@ try {
 
 Write-Host ""
 Write-Host "打包完成！" -ForegroundColor Green
-Write-Host "  fnmonitor-$version-x86.fpk     （GitHub 自分发 x86，TCP+socket 双模式）" -ForegroundColor Green
-Write-Host "  fnmonitor-$version-arm.fpk     （GitHub 自分发 arm，TCP+socket 双模式）" -ForegroundColor Green
-Write-Host "  fnmonitor.appstore.fpk         （商店通用包，platform=all，TCP 8777）" -ForegroundColor Green
-Write-Host ""
-Write-Host "商店包在飞牛 OS 应用中心 -> 左下角「手动安装」-> 选择 fnmonitor.appstore.fpk" -ForegroundColor Green
-Write-Host "GitHub 自分发包将对应架构的 .fpk 拷贝到飞牛 OS，手动安装即可。" -ForegroundColor Green
+Write-Host "  fnmonitor-$version-x86.fpk     （x86 分发包）" -ForegroundColor Green
+Write-Host "  fnmonitor-$version-arm.fpk     （arm 分发包）" -ForegroundColor Green
+Write-Host "  fnmonitor.appstore.fpk         （商店通用包，platform=all）" -ForegroundColor Green
