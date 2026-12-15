@@ -57,7 +57,7 @@
 ## 📦 安装
 
 > [!WARNING]
-> **应用中心版已禁用内置在线更新**。上架飞牛应用中心后，请通过应用中心的「检查更新」升级。GitHub Releases 的手动安装版仍保留内置更新。
+> **飞牛系统 1.2.1201+ 新增应用签名校验**：未签名的 fpk 包会被应用中心自动升级通道拒绝（返回 10900 错误），仅手动安装通道允许用户确认绕过校验。因此无论商店版还是 GitHub 自分发版，**内置自动更新均无法完成升级**，所有更新都需要用户手动下载新 fpk 并在应用中心「手动安装」。
 
 ### 方式一：飞牛应用中心（推荐）
 
@@ -77,9 +77,9 @@
 
 构建脚本会自动读取 `manifest` 中的版本号，**一次构建产出三个包**：
 
-- `fnmonitor-<版本>-x86.fpk`（GitHub 自分发 x86，TCP+socket 双模式，含内置更新）
-- `fnmonitor-<版本>-arm.fpk`（GitHub 自分发 arm，TCP+socket 双模式，含内置更新）
-- `fnmonitor.appstore.fpk`（商店通用包，platform=all，禁用内置更新，走应用中心升级）
+- `fnmonitor-<版本>-x86.fpk`（GitHub 自分发 x86，TCP+socket 双模式）
+- `fnmonitor-<版本>-arm.fpk`（GitHub 自分发 arm，TCP+socket 双模式）
+- `fnmonitor.appstore.fpk`（商店通用包，platform=all，走应用中心升级通道）
 
 ### Windows（PowerShell 5+）
 
@@ -116,7 +116,7 @@ make_icon.py            应用图标生成（不覆盖已有图标）
 
 - **建议开启登录口令**：应用以非 root 的 `fnmonitor` 用户运行，可读取 Docker 容器状态与系统事件。未开启口令时，面板只响应 IP / localhost / 局域网主机名（`.local` `.lan` `.home` `.internal` `.localdomain` `.home.arpa`、单段主机名）访问；需要通过域名（FN Connect、DDNS、反向代理）访问时，请先在局域网内用 IP 打开面板开启口令
 - **忘记口令**：SSH 登录 NAS，编辑 `/var/apps/fnmonitor.appstore/var/config.json`，删除 `"auth_password_hash"` 一行（或把 `"auth_enabled"` 改为 0），在应用中心重启「fnMonitor」后，在局域网内用 IP 打开面板重新设置
-- **应用中心版已禁用内置在线更新**：请通过飞牛应用中心升级
+- **内置自动更新已禁用**：飞牛系统签名校验限制下，自动升级通道无法工作，所有更新请通过应用中心或手动安装新 fpk
 - **EC 风扇读取**：部分商用机（NEC / 联想）的风扇转速需通过硬件 I/O 端口读取，默认关闭，可在 设置 → 实验性 · EC 风扇读取 中开启
 - 所有监控数据（实时指标、历史趋势、流量与功耗统计）均保存在 NAS 本机 SQLite 数据库，不上传任何第三方服务器
 - 纯 Python 标准库实现，**零第三方依赖、完全离线可用**，不与任何外部服务通信
