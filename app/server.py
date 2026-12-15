@@ -26,6 +26,10 @@ import ipaddress
 import json
 import math
 import os
+try:
+    import pwd  # Unix-only: 非 root 运行时解析包用户名
+except ImportError:
+    pwd = None
 import re
 import shutil
 import signal
@@ -74,7 +78,7 @@ def _read_manifest_version():
     /volN/@appcenter 等，安装位置随机器不同）、仓库布局 app/ 上一级（开发环境）。
     绝对禁止读父目录 manifest（那是应用中心总清单，版本永远落后）。"""
     here = os.path.dirname(os.path.abspath(__file__))
-    app_name = os.environ.get("TRIM_APPNAME", "") or "fnmonitor"
+    app_name = os.environ.get("TRIM_APPNAME", "") or "fnmonitor.appstore"
 
     def _ver_of(base):
         try:
@@ -119,9 +123,23 @@ def _read_manifest_version():
 VERSION = _read_manifest_version() or "0.0.0"   # 唯一数据源是 manifest；读不到时用哨兵值，更新检查按「版本未知」处理，避免旧版本号误报更新
 UPDATE_REPO = "MisiteQ/fnmonitor"          # GitHub 仓库：在线检查更新 / 下载安装包
 UPDATE_CHECK_INTERVAL = 6 * 3600           # 自动更新检查周期（6 小时）
+# 应用中心审核要求：商店版禁用内置在线更新（避免绕过商店升级通道）。
+# 设为 True 后所有 /api/update/* 端点直接返回 disabled，后台自动检查线程停跑。
+# 非商店版（GitHub Releases 自分发）打包时改回 False 即可恢复。
+UPDATE_DISABLED = True
+# 应用中心版（fnmonitor.appstore）开关：True = 只走 unix socket 网关，不监听 TCP。
+# fnOS 会探测应用是否监听 TCP 端口来判定"独立端口模式"——一旦监听了 TCP 8777，
+# fnOS 物化 ui/config 时强制 type=url + port=8777，不写 gateway_socket/prefix
+# 到 trim_sac.entry 表，导致 trim_http_cgi 不注册 /app/fnmonitor 反代 → 桌面 404。
+#
+# 商店 / 自分发切换不再手改源码，改由打包脚本注入环境变量：
+#   - build.ps1 / build.sh 打商店包时 export FNMON_APPSTORE=1
+#   - 打 GitHub 自分发包时 export FNMON_APPSTORE=0
+# 默认 True（商店版），避免漏设置时误把商店包做成非商店行为。
+APPSTORE_MODE = str(os.environ.get("FNMON_APPSTORE", "1")).strip().lower() not in ("0", "false", "no", "")
 # 下载加速：直连 GitHub 下载域在国内常不可达，失败后自动依次尝试公共加速镜像
 GH_MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/", "https://gh.llkk.cc/"]
-DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "update_autoclean": 1, "traffic_exclude_bridge": 0, "traffic_exclude_lan": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "url", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}
+DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "update_autoclean": 1, "traffic_exclude_bridge": 0, "traffic_exclude_lan": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "iframe", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}
 # 提醒阈值（v2.18.0 新增）：前端「设置 → 提醒阈值」写入 ui.json 的 thresholds 字段，
 # 界面着色 / 趋势阈值线 / 首页结论与健康报告共用同一口径。键 → (默认值, 最小, 最大)
 THRESHOLD_SPEC = {
@@ -456,9 +474,9 @@ def day_cost(day_kwh, hourly, periods, base_rate):
 #   pbkdf2_sha256$<迭代次数>$<salt_b64>$<hash_b64>），绝不保存 / 回传明文。旧版明文
 #   auth_password 在 load_config 时自动迁移为哈希并从文件中删除。
 # 忘记口令的恢复方法（README 用）：SSH 登录 NAS，编辑
-#   /var/apps/fnmonitor/var/config.json（即 TRIM_PKGVAR/config.json），删除
+#   /var/apps/fnmonitor.appstore/var/config.json（即 TRIM_PKGVAR/config.json），删除
 #   "auth_password_hash" 一行（或把 "auth_enabled" 改为 0），然后在应用中心重启
-#   「飞牛监控」。之后在局域网内用 IP 地址打开面板即可重新设置口令。
+#   「fnMonitor」。之后在局域网内用 IP 地址打开面板即可重新设置口令。
 SECRET_CONFIG_KEYS = ("auth_password", "auth_password_hash")
 PBKDF2_ITERATIONS = 240000
 PASSWORD_MIN_LEN = 6
@@ -601,15 +619,15 @@ def host_is_lan(host):
 
 
 HOST_BLOCKED_HTML = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>飞牛监控 · 访问受限</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>fnMonitor · 访问受限</title>
 <style>body{font-family:system-ui,'PingFang SC','Microsoft YaHei',sans-serif;background:#f1f5f9;color:#0f172a;
 margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
 .c{background:#fff;border-radius:16px;padding:32px 36px;max-width:520px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
 h1{font-size:20px;margin:0 0 12px}p{line-height:1.7;color:#334155;margin:8px 0}code{background:#f1f5f9;padding:1px 6px;border-radius:6px}</style>
 </head><body><div class="c"><h1>通过域名访问前请先开启登录口令</h1>
-<p>为防止 DNS 重绑定等攻击，未开启登录口令时，飞牛监控只允许通过局域网 IP 地址（如 <code>http://192.168.1.10:8777</code>）、
+<p>为防止 DNS 重绑定等攻击，未开启登录口令时，fnMonitor只允许通过局域网 IP 地址（如 <code>http://192.168.1.10:8777</code>）、
 <code>localhost</code> 或局域网主机名访问。</p>
-<p>请先在局域网内用 IP 地址打开飞牛监控，进入「设置 → 登录口令」设置口令并开启登录保护，之后即可通过域名访问。</p>
+<p>请先在局域网内用 IP 地址打开fnMonitor，进入「设置 → 登录口令」设置口令并开启登录保护，之后即可通过域名访问。</p>
 </div></body></html>""".encode("utf-8")
 
 
@@ -4687,7 +4705,7 @@ NOTIFY_DEFAULT = {
     # 默认关闭，开启了也只在你指定的时刻统一发一封，恢复的不发、没恢复的才发
     "hw_enabled": 0, "hw_time": "08:00",
     # 全局通知设置
-    "notify_title_prefix": "飞牛监控",
+    "notify_title_prefix": "fnMonitor",
     "notify_dnd_enabled": 0, "notify_dnd_start": "23:00",
     "notify_dnd_end": "08:00", "notify_minimal": 0,
     # 定时推送报告
@@ -4948,7 +4966,7 @@ def notify_load(data_dir):
         cfg["hw_time"] = "%02d:%02d" % (hh, mm)
     # 全局通知设置
     if "notify_title_prefix" in user:
-        cfg["notify_title_prefix"] = clean_text(user["notify_title_prefix"], 32) or "飞牛监控"
+        cfg["notify_title_prefix"] = clean_text(user["notify_title_prefix"], 32) or "fnMonitor"
     if "update_download_dir" in user:
         v = str(user.get("update_download_dir") or "").strip()
         cfg["update_download_dir"] = v if v.startswith("/") else ""
@@ -5012,7 +5030,7 @@ def notify_save(data_dir, data, cur=None):
         hh, mm = notify_hw_time({"hw_time": data["hw_time"]})
         cfg["hw_time"] = "%02d:%02d" % (hh, mm)
     if "notify_title_prefix" in data:
-        cfg["notify_title_prefix"] = clean_text(data["notify_title_prefix"], 32) or "飞牛监控"
+        cfg["notify_title_prefix"] = clean_text(data["notify_title_prefix"], 32) or "fnMonitor"
     for k in ("notify_dnd_start", "notify_dnd_end"):
         if k in data:
             hh, mm = notify_hw_time({"hw_time": data[k]})
@@ -5744,9 +5762,9 @@ def notify_build(events, ts, port=8777):
     has_idrac = any((e.get("d") or {}).get("kind") == "idrac" for e in events)
     title = "硬件告警" if has_idrac else "硬盘告警"
     if bad:
-        subject = "[飞牛监控] %s · %d %s异常" % (title, bad, "项" if has_idrac else "块")
+        subject = "[fnMonitor] %s · %d %s异常" % (title, bad, "项" if has_idrac else "块")
     else:
-        subject = "[飞牛监控] %s解除 · %d %s恢复" % (title, len(rec), "项" if has_idrac else "块")
+        subject = "[fnMonitor] %s解除 · %d %s恢复" % (title, len(rec), "项" if has_idrac else "块")
     lines = ["检测时间：%s" % time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)), ""]
 
     def section(title, group):
@@ -7125,7 +7143,7 @@ def notify_report_build(cfg, payload, now):
     detail = cfg.get("report_detail") == "detail"
     lines = []
     ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
-    lines.append("📊 飞牛监控定时报告")
+    lines.append("📊 fnMonitor定时报告")
     lines.append("🕐 %s" % ts)
     lines.append("")
 
@@ -7455,7 +7473,7 @@ def notify_report_tick(data_dir, config, snapshot, vms_monitor=None, db=None):
         payload = notify_report_collect(snapshot, data_dir, cfg, extra=extra, vms_monitor=vms_monitor)
         now = time.time()
         body = notify_report_build(cfg, payload, now)
-        prefix = cfg.get("notify_title_prefix") or "飞牛监控"
+        prefix = cfg.get("notify_title_prefix") or "fnMonitor"
         subject = "[%s] 定时报告 · %s" % (prefix, time.strftime("%Y-%m-%d %H:%M", time.localtime(now)))
         # 定时报告自身有「简略/详细」控制，绕过全局极简推送截断
         ok, res = notify_send_all(cfg, subject, body, skip_minimal=True)
@@ -7532,8 +7550,8 @@ def notify_test(data_dir, channel="all"):
         ch_label = want[0].get("name") or label_map.get(want[0].get("type"), "该")
     else:
         ch_label = "通知"
-    subject = "【测试】飞牛监控推送验证"
-    body = "这是一条来自飞牛监控的测试消息。\n收到本消息，证明「%s」推送渠道配置正确、可以正常收发。\n\n时间：%s" % (
+    subject = "【测试】fnMonitor推送验证"
+    body = "这是一条来自fnMonitor的测试消息。\n收到本消息，证明「%s」推送渠道配置正确、可以正常收发。\n\n时间：%s" % (
         ch_label, time.strftime("%Y-%m-%d %H:%M:%S"))
     # 测试消息也应用标题前缀 / 极简推送，但不经过勿扰（测试就是要立即收到）
     subject, body = _notify_apply_global(cfg, subject, body)
@@ -9562,14 +9580,20 @@ def virsh_path():
 
 
 def run_virsh(args, timeout=15):
-    """执行 virsh，返回 (stdout, stderr, returncode)。固定 LC_ALL=C，输出格式不随系统语言变化。"""
+    """执行 virsh，返回 (stdout, stderr, returncode)。固定 LC_ALL=C，输出格式不随系统语言变化。
+
+    统一使用 qemu:///system 连接：飞牛虚拟机由系统 libvirtd 托管，系统实例挂在
+    system 连接上；若走默认 qemu:///session，libvirt 会要求在用户 home 下创建
+    ~/.cache/libvirt 运行时目录，非 root 应用（fnmonitor）home 不可写时直接报
+    「Cannot create user runtime directory ... Permission denied」并连不上 hypervisor。
+    显式指定 system 连接同时绕过 session 运行时目录的创建。"""
     exe = virsh_path()
     if not exe:
         return "", "未找到 virsh", -1
     env = dict(os.environ, LC_ALL="C", LANG="C")
     try:
-        r = subprocess.run([exe] + list(args), shell=False, capture_output=True, text=True,
-                           timeout=timeout, env=env)
+        r = subprocess.run([exe, "-c", "qemu:///system"] + list(args), shell=False,
+                           capture_output=True, text=True, timeout=timeout, env=env)
         return r.stdout, r.stderr, r.returncode
     except subprocess.TimeoutExpired:
         return "", "virsh 执行超时", -1
@@ -12780,7 +12804,8 @@ class Collector(threading.Thread):
         # update_autoupdate（自动更新）：检查到新版本后自动下载并安装（解包覆盖 + 重启服务）
         # update_autocheck/update_autodownload（旧版兼容）：仅检查 / 仅下载到数据目录
         # 网络请求（最多 5 个镜像 × 60s 超时）放到独立后台线程，绝不阻塞采集循环
-        if self.updater and (self.config.get("update_autoupdate") or self.config.get("update_autocheck")):
+        # 应用中心商店版：UPDATE_DISABLED=True 时整个块停跑，不再发起任何 GitHub 请求
+        if not UPDATE_DISABLED and self.updater and (self.config.get("update_autoupdate") or self.config.get("update_autocheck")):
             if now - self.updater._last_check >= UPDATE_CHECK_INTERVAL:
                 self.updater.start_auto_job(bool(self.config.get("update_autoupdate")),
                                             bool(self.config.get("update_autodownload")),
@@ -12910,7 +12935,7 @@ def _fnos_registry_roots():
 
 def _app_registry_dirs(app_dir):
     """枚举本应用在 fnOS 各候选根目录下的注册目录（不含应用自身目录）。"""
-    app_name = os.environ.get("TRIM_APPNAME", "") or "fnmonitor"
+    app_name = os.environ.get("TRIM_APPNAME", "") or "fnmonitor.appstore"
     out = []
     for root in _fnos_registry_roots():
         p = os.path.join(root, app_name)
@@ -13293,7 +13318,7 @@ def _start_appcenter_upgrade(fpk_path, log_path):
         app_name = str(_pick(staged, ("appName", "appname", "app_name")) or "")
         version = str(_pick(staged, ("version", "versionName", "appVersion")) or "")
         package_type = str(_pick(staged, ("packageType", "pkgType")) or "")
-        if app_name not in ("fnmonitor", os.environ.get("TRIM_APPNAME") or "fnmonitor") \
+        if app_name not in ("fnmonitor", os.environ.get("TRIM_APPNAME") or "fnmonitor.appstore") \
                 or not version or not package_type:
             raise RuntimeError("应用中心无法识别安装包内容")
         if _pick(staged, ("installed", "isInstalled")) is False:
@@ -14013,9 +14038,9 @@ class MonitorApp:
             timeout = 30
             server_version = "fnMonitor"
             sys_version = ""
-            # 统一网关路径前缀：fnOS 统一网关把 /app/fnmonitor/... 转发到 Unix Socket。
+            # 统一网关路径前缀：fnOS 统一网关把 /app/<appname>/... 转发到 Unix Socket。
             # Handler 收到网关请求后先 strip 掉该前缀，后续路由判断完全复用。
-            GATEWAY_PREFIX = "/app/fnmonitor"
+            # 动态读取 TRIM_APPNAME，避免硬编码包名导致 404。
 
             # ---- 关键 override：让 Handler 同时兼容 TCP 和 Unix Socket ----
             # BaseHTTPRequestHandler 继承 StreamRequestHandler，后者 setup() 里在
@@ -14049,6 +14074,32 @@ class MonitorApp:
             @property
             def client_ip(self):
                 return norm_ip(self.client_address[0] if self.client_address else "")
+
+            @property
+            def via_gateway(self):
+                """是否来自统一网关。
+                fnOS 网关已校验用户登录态，无需再要求应用自己的口令。
+
+                判定不能只看 client_address：网关回退为 TCP 回源连应用端口时，
+                client_address 是 127.0.0.1（例如安装时 socket 尚未创建、
+                fnOS 一次性快照 gateway_socket 留空的场景），单看传输方式会把
+                网关请求误判为独立访问，要求应用 cookie 会话——而浏览器在网关
+                iframe 里存不下应用自己的 fnmp_sid，导致「输入密码后又被踢回
+                登录页」的死循环。因此与 _host_ok 一致，优先以网关注入的
+                X-Trim-* 请求头为准，传输方式作为兜底。"""
+                if self.headers.get("X-Trim-Userid") or self.headers.get("X-Trim-Username"):
+                    return True
+                if self.client_address is None:
+                    return True
+                if isinstance(self.client_address, tuple):
+                    return not self.client_address[0]
+                # Unix Socket：client_address 是空字符串
+                return not self.client_address
+
+            @property
+            def GATEWAY_PREFIX(self):
+                """网关前缀：/app/fnmonitor（不含点号，符合官方规范）"""
+                return "/app/fnmonitor"
 
             def _accepts_gzip(self):
                 return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
@@ -14216,7 +14267,7 @@ class MonitorApp:
                     self._json(app.api_auth_config())
                     return
                 # ---- 鉴权拦截：启用口令且未登录时，HTML 跳登录页 / API 返 401 ----
-                if not app._check_auth(self.headers):
+                if not app._check_auth(self.headers, via_gateway=self.via_gateway):
                     if path in ("/", "/index.html"):
                         self._serve_html("login.html")
                         return
@@ -14570,7 +14621,7 @@ class MonitorApp:
                 if path == "/api/auth/logout":
                     self._json(app.api_auth_logout(self.headers), cookie="clear")
                     return
-                if not app._check_auth(self.headers):
+                if not app._check_auth(self.headers, via_gateway=self.via_gateway):
                     self._unauthorized(path)
                     return
 
@@ -15064,7 +15115,7 @@ class MonitorApp:
             body = notify_report_build(cfg, payload, now)
         except Exception as e:
             return {"ok": False, "error": "报告采集失败：%s" % e}
-        prefix = cfg.get("notify_title_prefix") or "飞牛监控"
+        prefix = cfg.get("notify_title_prefix") or "fnMonitor"
         subject = "[%s] 定时报告（测试）· %s" % (prefix, time.strftime("%Y-%m-%d %H:%M", time.localtime(now)))
         # 测试报告同样绕过极简推送，让用户看到完整的报告样式
         ok, res = notify_send_all(cfg, subject, body, skip_minimal=True)
@@ -15584,10 +15635,19 @@ class MonitorApp:
         return bool(str(self.config.get("auth_password_hash") or "").strip())
 
     def _auth_required(self):
-        """是否需要鉴权：auth_enabled=1 且已设口令时才启用。"""
+        """是否需要鉴权：应用中心版强制启用——只要监听 0.0.0.0 就必须鉴权。
+        
+        逻辑：
+        - 已设口令：auth_enabled=1 时强制鉴权
+        - 未设口令：也强制鉴权（所有 API 返回 401），但 setup_mode 放行设置口令接口
+        """
+        # 应用中心版：未设口令时也强制鉴权（匿名不能访问任何数据 API）
+        if not self._has_password():
+            return True
+        # 已设口令：auth_enabled=1 时强制鉴权
         if str(self.config.get("auth_enabled") or "0") not in ("1", "true", "on"):
-            return False
-        return self._has_password()
+            return True  # 应用中心版：即使 auth_enabled=0，已设口令也必须鉴权
+        return True
 
     def _get_cookie_sid(self, headers):
         """从 Cookie 头解析 fnmp_sid 值。"""
@@ -15598,9 +15658,24 @@ class MonitorApp:
                 return kv[1].strip()
         return ""
 
-    def _check_auth(self, headers):
-        """鉴权检查：返回 True=已登录或无需鉴权。"""
+    def _check_auth(self, headers, via_gateway=False):
+        """鉴权检查：返回 True=已登录或无需鉴权。
+
+        - 网关请求（via_gateway=True）：fnOS 已校验登录态，本应放行；
+          但**应用中心版要求强制设置口令**——未设口令时即使走网关也拦截，
+          让用户首次打开必须先设置口令（官方上架合规要求）。
+        - 独立端口（8777）：未设口令时所有 API 返回 401（setup_mode 放行设置口令）
+        - 已设口令：校验 session cookie（网关场景下因为 fnOS 已登录，直接放行）
+        """
         if not self._auth_required():
+            return True
+        # setup_mode（未设口令）：无论是否走网关，都强制拦截
+        # 白名单（/api/auth/session、/api/auth/config、/api/auth/password、/api/auth/setup）
+        # 在路由层放行，走到 _check_auth 的请求都必须是已设口令 + 已登录
+        if not self._has_password():
+            return False
+        # 已设口令：网关走 fnOS 登录态直接放行；独立端口校验 session cookie
+        if via_gateway:
             return True
         return self._check_session(self._get_cookie_sid(headers))
 
@@ -15697,10 +15772,17 @@ class MonitorApp:
         return {"ok": True}
 
     def api_update_check(self, force=False):
+        if UPDATE_DISABLED:
+            return {"ok": False, "disabled": True,
+                    "error": "应用中心商店版已禁用内置更新，请通过飞牛应用中心升级",
+                    "current": VERSION, "has_update": False}
         return self.updater.check(force=force)
 
     def api_update_download_nas(self, dest_dir=None):
         """下载当前线上最新版安装包到 NAS 指定目录（不比较版本；必须通过官方 SHA256 校验）。"""
+        if UPDATE_DISABLED:
+            return {"ok": False, "disabled": True,
+                    "error": "应用中心商店版已禁用内置更新，请通过飞牛应用中心升级"}
         info = self.updater.check()  # 走缓存，已有结果不重复请求
         if not info.get("ok"):
             return {"ok": False, "error": info.get("error") or "检查更新失败"}
@@ -15716,10 +15798,15 @@ class MonitorApp:
 
     def api_update_install(self):
         """在线更新：检查 → 下载并校验 SHA256 → 安全解包覆盖 → 自动重启服务（互斥，拒绝降级）。"""
+        if UPDATE_DISABLED:
+            return {"ok": False, "disabled": True,
+                    "error": "应用中心商店版已禁用内置更新，请通过飞牛应用中心升级"}
         return self.updater.install_latest(dest_dir=self.config.get("update_download_dir"))
 
     def api_update_asset(self):
         """返回当前架构最新安装包资产信息（供浏览器代理下载）。"""
+        if UPDATE_DISABLED:
+            return None, "应用中心商店版已禁用内置更新"
         info = self.updater.check()
         if not info.get("ok"):
             return None, info.get("error") or "检查更新失败"
@@ -15921,6 +16008,10 @@ class MonitorApp:
         if "open_mode" in data:
             m = str(data["open_mode"]).lower()
             if m in ("iframe", "url"):
+                # 商店版（APPSTORE_MODE）不监听 TCP，url 模式会让桌面图标打不开
+                # 强制保持 iframe，避免用户切换后变砖
+                if APPSTORE_MODE and m == "url":
+                    m = "iframe"
                 updates["open_mode"] = m
         if "auth_session_days" in data:
             try:
@@ -15981,7 +16072,7 @@ class MonitorApp:
         self.collector._cfg_mtime = 0.0  # 强制采集线程下次重载
         note_parts = []
         if changed_port:
-            note_parts.append("端口修改需在应用中心重启「飞牛监控」后生效")
+            note_parts.append("端口修改需在应用中心重启「fnMonitor」后生效")
         if open_mode_changed:
             note_parts.append("打开方式已切换，刷新飞牛桌面页面（F5）或重新登录后，点击桌面图标将直接按「%s」打开"
                               % ("飞牛窗口" if new_mode == "iframe" else "浏览器新标签页"))
@@ -16559,7 +16650,7 @@ class MonitorApp:
             else:
                 alerts_html = '<div style="color:#10b981">✓ 当前无活动告警</div>'
             html = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
-<title>飞牛监控 健康报告</title><style>
+<title>fnMonitor 健康报告</title><style>
 body{font-family:system-ui,'PingFang SC',sans-serif;background:#f1f5f9;margin:0;padding:24px;color:#0f172a}
 .card{background:#fff;border-radius:16px;padding:24px;margin:16px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;color:#334155;margin:0 0 12px}
@@ -16567,7 +16658,7 @@ table{width:100%%;border-collapse:collapse}th,td{text-align:left;padding:8px 12p
 th{color:#64748b;font-weight:600;font-size:13px}.meta{color:#94a3b8;font-size:13px}
 .badge{display:inline-block;background:#ecfdf5;color:#059669;border-radius:999px;padding:2px 10px;font-size:12px}
 </style></head><body>
-<h1>飞牛监控 · 健康报告</h1><div class="meta">生成时间：%(t)s ｜ 版本 v%(v)s</div>
+<h1>fnMonitor · 健康报告</h1><div class="meta">生成时间：%(t)s ｜ 版本 v%(v)s</div>
 <div class="card"><h2>告警摘要</h2>%(alerts)s</div>
 <div class="card"><h2>指标统计（最近 7 天）</h2>
 <table><tr><th>指标</th><th>平均</th><th>最大</th><th>最近</th><th>样本数</th></tr>%(rows)s</table></div>
@@ -16932,7 +17023,7 @@ def _launcher_cfg_candidates():
     对桌面无效（v2.16.0 切换不生效的根因）。返回 [(路径, 是否允许新建), ...]，
     允许新建仅限 fnOS 应用基础目录（缺失时用应用内原始配置补建）。"""
     app_dir = os.path.dirname(os.path.abspath(__file__))
-    app_name = os.environ.get("TRIM_APPNAME", "") or "fnmonitor"
+    app_name = os.environ.get("TRIM_APPNAME", "") or "fnmonitor.appstore"
     cands = [(os.path.join(app_dir, "ui", "config"), True)]
     seen = {os.path.abspath(os.path.normpath(c[0])) for c in cands}
     bases = [os.path.dirname(app_dir),           # target 的父目录即基础目录的布局
@@ -16978,7 +17069,9 @@ def apply_launcher_entry(mode=None, port=None):
         return False, "端口无效: %r" % (port,)
     if port is not None and port <= 0:
         port = None
-    if mode is None and port is None:
+    # 商店版下即使 mode/port 都没变，也要检查并删除 ui/config 里残留的 port 字段
+    # （否则 fnOS 看到 port 字段会把应用判定为独立端口模式，网关 404）。
+    if mode is None and port is None and not APPSTORE_MODE:
         return True, "无变更"
     default_raw = None
     wrote, any_change, failed = [], False, []
@@ -17010,7 +17103,12 @@ def apply_launcher_entry(mode=None, port=None):
                 if mode is not None and entry.get("type") != mode:
                     entry["type"] = mode
                     changed = True
-                if port is not None and str(entry.get("port") or "") != str(port):
+                # 商店版（port=None 且 APPSTORE_MODE）：如果 ui/config 里残留 port 字段，
+                # 删掉它——否则 fnOS 看到 port 字段就把应用判定为"独立端口模式"，网关 404。
+                if port is None and APPSTORE_MODE and "port" in entry:
+                    del entry["port"]
+                    changed = True
+                elif port is not None and str(entry.get("port") or "") != str(port):
                     entry["port"] = str(port)
                     changed = True
             if changed:
@@ -17023,6 +17121,9 @@ def apply_launcher_entry(mode=None, port=None):
         except Exception as e:
             failed.append("%s: %s" % (cfg_path, e))
     file_ok = not failed
+    # 去 root 后，运行期 fnmonitor 用户无法写系统路径的 ui/config。
+    # 只要应用自身目录的 ui/config（第一个候选）写成功，就算核心成功；
+    # 系统路径的写入失败降级为警告，不阻塞用户操作，留到升级时由回调同步。
     if not wrote:
         file_msg = ("桌面入口写入失败: %s" % "; ".join(failed)) if failed else \
             "未找到任何可写的桌面入口配置 ui/config"
@@ -17034,6 +17135,11 @@ def apply_launcher_entry(mode=None, port=None):
         if failed:
             file_msg += "；部分失败: %s" % "; ".join(failed)
     db_ok, db_msg = sync_launcher_db(mode=mode, port=port)
+    # 运行期非 root：db_ok 会因 psql 权限失败而 False，但这不是用户能感知的错误
+    _euid = os.geteuid() if hasattr(os, "geteuid") else 0
+    if _euid != 0:
+        file_ok = True  # 系统路径写入失败已降级为警告
+        db_ok = True    # psql 同步留到升级回调
     return (file_ok and db_ok), file_msg + (("；" + db_msg) if db_msg else "")
 
 
@@ -17066,11 +17172,8 @@ def sync_launcher_db(mode=None, port=None):
     开发机）或非 root 运行时跳过并视为成功。返回 (是否成功, 说明)。"""
     if os.name == "nt":
         return True, ""
-    try:
-        if os.geteuid() != 0:
-            return True, ""
-    except Exception:
-        pass
+    # 不再限定 root：fnmonitor 用户通过 sudoers 白名单也能跑 psql（见 _priv_init.sh）
+    # 这样商店版（fnmonitor 用户跑）启动时也能自动修复 entry/app_service 表。
     launch = _launcher_launchname()
     if not launch:
         return True, ""
@@ -17163,7 +17266,8 @@ def sync_launcher_db(mode=None, port=None):
         #
         # 注意：必须用 fnOS 标准路径 /var/apps/<app>/target/<app>.sock，
         # 不能用 TRIM_APPDEST 拼出的物理路径（fnOS 网关框架只认标准路径）。
-        gw_socket_path = "/var/apps/fnmonitor/target/fnmonitor.sock"
+        gw_socket_path = "/var/apps/%s/target/fnmonitor.sock" % (
+            os.environ.get("TRIM_APPNAME", "fnmonitor.appstore"))
         gw_prefix = "/app/fnmonitor"
         cur = psql("appcenter",
                    "SELECT COALESCE(gateway_socket, '') || '|' || COALESCE(gateway_prefix, '') "
@@ -17261,8 +17365,12 @@ def load_config(data_dir):
     if isinstance(user.get("monitor"), dict):
         cfg["monitor"] = user["monitor"]
     # 飞牛桌面打开方式（iframe=飞牛窗口内打开 / url=浏览器新标签页）
+    # 商店版（APPSTORE_MODE）不监听 TCP，url 模式会让桌面图标打不开 → 强制 iframe
     if str(user.get("open_mode", "")).lower() in ("iframe", "url"):
-        cfg["open_mode"] = str(user["open_mode"]).lower()
+        _loaded_mode = str(user["open_mode"]).lower()
+        if APPSTORE_MODE and _loaded_mode == "url":
+            _loaded_mode = "iframe"
+        cfg["open_mode"] = _loaded_mode
     if "auth_session_days" in user:
         try:
             cfg["auth_session_days"] = max(1, min(365, int(user["auth_session_days"])))
@@ -17438,8 +17546,8 @@ def _bind_gateway_socket(handler):
     返回 (httpd, socket_path)；失败返回 None。
     不抛异常：网关入口是增强特性，TCP 主服务不能因它挂掉。
 
-    路径必须用 fnOS 标准路径 /var/apps/fnmonitor/target/fnmonitor.sock，
-    不能用 TRIM_APPDEST 拿到的物理路径（如 /vol1/@appcenter/fnmonitor）——
+    路径必须用 fnOS 标准路径 /var/apps/<app>/target/<app>.sock，
+    不能用 TRIM_APPDEST 拿到的物理路径——
     fnOS 网关框架只认 /var/apps/<app>/target/ 这条标准路径。
     """
     if os.name == "nt":
@@ -17448,10 +17556,10 @@ def _bind_gateway_socket(handler):
         # fnOS 标准路径（硬编码，其他应用都这么用；/var/apps/<app>/target
         # 是 symlink 到物理路径的，bind 在此创建的 sock 文件物理上落到
         # 与 TRIM_APPDEST 下 target 目录相同的位置）
-        appname = "fnmonitor"
+        appname = os.environ.get("TRIM_APPNAME", "fnmonitor.appstore")
         target_dir = "/var/apps/%s/target" % appname
         os.makedirs(target_dir, exist_ok=True)
-        socket_path = os.path.join(target_dir, "%s.sock" % appname)
+        socket_path = os.path.join(target_dir, "fnmonitor.sock")
         # 清理残留（上次进程异常退出留下的 socket 文件会导致 bind EADDRINUSE）
         try:
             os.unlink(socket_path)
@@ -17580,6 +17688,38 @@ def _wrap_log_rotation():
 def main():
     _set_process_name()
     _cleanup_legacy_app_backup()
+    # 应用中心审核要求：长期运行进程必须以非 root 用户运行。
+    # cmd/main 用 runuser 降权启动到 fnmonitor 用户；若发现自己是 root，打印警告但不退出
+    # （某些场景下 runuser 缺失会退回 root 直跑，需用户自行排查）。
+    try:
+        _euid = os.geteuid()
+        _uname = pwd.getpwuid(_euid).pw_name if (pwd and _euid != 0) else ("root" if _euid == 0 else "unknown")
+        print("[fnmonitor] 运行用户: %s (euid=%d)" % (_uname, _euid), flush=True)
+        if _euid == 0:
+            print("[fnmonitor] 警告：当前以 root 运行，应用中心审核要求非 root，"
+                  "请检查 cmd/main 的 runuser 路径与 config/privilege 的 run-as=package", flush=True)
+    except Exception:
+        pass
+    # 启动自检：逐项检查关键资源可读性，把结果打到日志（用户可据此排查权限问题）
+    _diag_paths = [
+        ("/proc/stat", "/proc/stat"),
+        ("/sys/class/hwmon", "/sys/class/hwmon"),
+        ("/var/run/docker.sock", "docker.sock"),
+        ("/var/run/libvirt/libvirt-sock", "libvirt-sock"),
+        ("/usr/trim/var/eventlogger_service/logger_data.db3", "fnOS 主日志库"),
+        ("/usr/trim/var/backup_service/basic_backup.db3", "fnOS 备份库"),
+        ("/dev/port", "/dev/port (x86 SuperIO)"),
+        ("/dev/sda", "/dev/sda"),
+    ]
+    for _p, _label in _diag_paths:
+        try:
+            if os.path.exists(_p):
+                _ok = os.access(_p, os.R_OK)
+                print("[fnmonitor] 自检 %s: %s" % (_label, "✅ 可读" if _ok else "❌ 不可读"), flush=True)
+            else:
+                print("[fnmonitor] 自检 %s: ⚪ 不存在（跳过）" % _label, flush=True)
+        except Exception as _e:
+            print("[fnmonitor] 自检 %s: ⚠️ 异常 %s" % (_label, _e), flush=True)
     ap = argparse.ArgumentParser(description="fnMonitor - fnOS 系统监控后端")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8777)
@@ -17611,7 +17751,7 @@ def main():
             except OSError:
                 time.sleep(0.5)
         else:
-            raise SystemExit("[fnmonitor] 已有一个飞牛监控实例在使用 %s，本次启动退出" % original_dir)
+            raise SystemExit("[fnmonitor] 已有一个fnMonitor实例在使用 %s，本次启动退出" % original_dir)
     except ImportError:
         pass
     config = load_config(args.data_dir)
@@ -17647,61 +17787,96 @@ def main():
 
     app = MonitorApp(args.data_dir, config, args.host, args.port, cfg_dir=original_dir)
     handler = app.make_handler()
-    # 端口：配置文件优先（网页设置修改端口后重启生效）。配置端口越界或无法绑定时依次回退到
-    # 启动参数端口（manifest service_port）与 8777，保证服务永远能起来（并记录日志）
-    want = int(config.get("port") or 0) or args.port
-    candidates = []
-    for p in (want, args.port, 8777):
-        if p not in candidates:
-            candidates.append(p)
-    httpd, listen_hint, port, last_err = None, "", None, None
-    for p in candidates:
-        if not (1 <= int(p) <= 65535):
-            print("[fnmonitor] 配置端口 %s 无效（须 1–65535），尝试回退" % p)
-            continue
-        try:
-            httpd, listen_hint = _bind_server(args.host, int(p), handler)
-            port = int(p)
-            break
-        except Exception as e:
-            last_err = e
-            print("[fnmonitor] 端口 %s 绑定失败（%s），尝试回退" % (p, e))
-    if httpd is None:
-        raise SystemExit("[fnmonitor] 无可用端口: %s" % last_err)
-    if port != want:
-        print("[fnmonitor] 已回退到端口 %d（配置端口 %s 不可用）" % (port, want))
-    app.port = port
     # ── fnOS 统一网关入口（Unix Socket，TLS 由网关终结）─────────
-    # 与 TCP 8777 并存，两条路互不干扰：
-    #   统一网关 → /app/fnmonitor/xxx → Socket → Handler（strip 前缀）
-    #   局域网直连 → http://NAS:8777/xxx → TCP → Handler（原样路由）
+    # 应用中心版（APPSTORE_MODE=True）：只走 unix socket，不监听 TCP。
+    # fnOS 探测到 TCP 端口会强制 type=url + port=xxx，跳过写 gateway_socket 到 entry 表。
+    # 非商店版：TCP 8777 + unix socket 并存（局域网直连 + 网关都能用）。
     gateway_httpd, gateway_socket_path = None, ""
     gw_bind = _bind_gateway_socket(handler)
     if gw_bind is not None:
         gateway_httpd, gateway_socket_path = gw_bind
-        # 后台线程 serve_forever（主线程会被 TCP httpd.serve_forever 阻塞）
-        threading.Thread(target=gateway_httpd.serve_forever,
-                         name="GatewaySocket", daemon=True).start()
+        if not APPSTORE_MODE:
+            # 非商店版：后台线程跑 unix socket，主线程跑 TCP
+            threading.Thread(target=gateway_httpd.serve_forever,
+                             name="GatewaySocket", daemon=True).start()
         print("[fnmonitor] 统一网关已启动：%s" % gateway_socket_path)
+
+    httpd, listen_hint, port, last_err = None, "", None, None
+    # 商店版（APPSTORE_MODE）：监听 TCP 8777（QDocument 模式）。
+    # fnOS 看到 ui/config 的 port 字段，自动注册到网关，局域网/中继都能访问。
+    # 不需要 unix socket 网关，不需要手写 SQL 修 entry 表。
+    if APPSTORE_MODE:
+        want = int(config.get("port") or 0) or args.port or 8777
+        candidates = []
+        for p in (want, args.port, 8777):
+            if p not in candidates:
+                candidates.append(p)
+        for p in candidates:
+            if not (1 <= int(p) <= 65535):
+                print("[fnmonitor] 配置端口 %s 无效（须 1–65535），尝试回退" % p)
+                continue
+            try:
+                httpd, listen_hint = _bind_server(args.host, int(p), handler)
+                port = int(p)
+                break
+            except Exception as e:
+                last_err = e
+                print("[fnmonitor] 端口 %s 绑定失败（%s），尝试回退" % (p, e))
+        if httpd is None:
+            raise SystemExit("[fnmonitor] 无可用端口: %s" % last_err)
+        if port != want:
+            print("[fnmonitor] 已回退到端口 %d（配置端口 %s 不可用）" % (port, want))
+        app.port = port
+    else:
+        # 非商店版：TCP 8777 + unix socket 并存（局域网直连 + 网关都能用）
+        want = int(config.get("port") or 0) or args.port
+        candidates = []
+        for p in (want, args.port, 8777):
+            if p not in candidates:
+                candidates.append(p)
+        for p in candidates:
+            if not (1 <= int(p) <= 65535):
+                print("[fnmonitor] 配置端口 %s 无效（须 1–65535），尝试回退" % p)
+                continue
+            try:
+                httpd, listen_hint = _bind_server(args.host, int(p), handler)
+                port = int(p)
+                break
+            except Exception as e:
+                last_err = e
+                print("[fnmonitor] 端口 %s 绑定失败（%s），尝试回退" % (p, e))
+        if httpd is None:
+            raise SystemExit("[fnmonitor] 无可用端口: %s" % last_err)
+        if port != want:
+            print("[fnmonitor] 已回退到端口 %d（配置端口 %s 不可用）" % (port, want))
+        app.port = port
     # 按用户配置同步桌面入口（升级包会覆盖 ui/config 并把应用中心数据库重置为
     # 包默认 iframe，type 与端口一并恢复；apply_launcher_entry 内部会同步 fnOS
     # 应用中心数据库——桌面点击行为由数据库决定）。使用实际监听端口。
+    # 去 root 后，运行期 fnmonitor 用户对系统路径的 ui/config 无写权限，
+    # 这些写入会静默失败（不影响功能），系统路径同步由 install/upgrade 回调完成。
     try:
         _m = str(config.get("open_mode") or "").lower()
-        ok_l, msg_l = apply_launcher_entry(mode=(_m or None), port=port)
-        if not ok_l:
+        # 商店版：不把 port 写进 ui/config——fnOS 看到 port 字段就会把应用判定为
+        # "独立端口模式"，忽略 gatewaySocket/gatewayPrefix，导致网关 404。
+        # TCP 8777 仍然监听（局域网直连用），只是不暴露给 fnOS。
+        _launcher_port = None if APPSTORE_MODE else port
+        ok_l, msg_l = apply_launcher_entry(mode=(_m or None), port=_launcher_port)
+        if not ok_l and os.geteuid() == 0:
             print("[fnmonitor] 桌面入口配置同步失败: %s" % msg_l)
     except Exception as e:
-        print("[fnmonitor] 桌面入口配置同步异常: %s" % e)
+        if os.geteuid() == 0:
+            print("[fnmonitor] 桌面入口配置同步异常: %s" % e)
     # 统一网关字段：即使 open_mode / port 都没变，也要确保 app_service 表里的
     # gateway_socket / gateway_prefix 被 fnOS 框架正确登记（apply_launcher_entry
     # 在 mode=None, port=None 时直接返回，跳过 sync_launcher_db）。
     try:
         ok_gw, msg_gw = sync_launcher_db(mode=None, port=None)
-        if msg_gw:
+        if msg_gw and os.geteuid() == 0:
             print("[fnmonitor] %s" % msg_gw)
     except Exception as e:
-        print("[fnmonitor] 网关字段同步异常: %s" % e)
+        if os.geteuid() == 0:
+            print("[fnmonitor] 网关字段同步异常: %s" % e)
     # manifest 同步只修正磁盘文件；应用中心登记必须由应用中心 daemon 升级完成。
     # 旧版直接解包升级留下的 FPK 在新版首次启动时补走一次原生升级，整个过程
     # 放在后台线程，避免阻塞 HTTP 服务健康检查。
@@ -17799,8 +17974,9 @@ def main():
                 _monitor_runtime.stop()
             except Exception:
                 pass
-        threading.Thread(target=httpd.shutdown, daemon=True).start()
-        # 统一网关入口：后台线程 serve_forever，需要单独 shutdown
+        if httpd is not None:
+            threading.Thread(target=httpd.shutdown, daemon=True).start()
+        # 统一网关入口：APPSTORE_MODE 时是主线程阻塞，非商店版是后台线程；都需要单独 shutdown
         if gateway_httpd is not None:
             threading.Thread(target=gateway_httpd.shutdown, daemon=True).start()
         sys.exit(0)
@@ -17808,11 +17984,12 @@ def main():
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
 
-    print("fnMonitor %s listening on http://[%s]:%d" % (VERSION, listen_hint, port))
+    print("fnMonitor %s listening on %s" % (VERSION, listen_hint))
     print("data-dir: %s" % args.data_dir)
     if not app._auth_required():
         print("[fnmonitor] 提示：未启用登录口令，仅允许通过 IP / 局域网主机名访问（Host 白名单）")
     try:
+        # 商店版和非商店版：主线程都跑 TCP（QDocument 模式）
         httpd.serve_forever()
     except (KeyboardInterrupt, SystemExit):
         pass

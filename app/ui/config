@@ -1,15 +1,21 @@
 {
     ".url": {
-        "fnmonitor.Application": {
-            "title": "飞牛监控",
+        "fnmonitor.appstore.Application": {
+            "title": "fnMonitor",
             "icon": "images/icon-{0}.png",
             "type": "iframe",
-            "protocol": "",
+            "protocol": "http",
             "port": "8777",
-            "gatewayPrefix": "/app/fnmonitor",
-            "gatewaySocket": "fnmonitor.sock",
-            "url": "/app/fnmonitor",
-            "allUsers": true
+            "url": "/",
+            "width": 1280,
+            "height": 820,
+            "allUsers": true,
+            "control": {
+                "accessPerm": "readonly",
+                "fullUrlPerm": "readonly",
+                "portPerm": "readonly",
+                "pathPerm": "readonly"
+            }
         }
     }
 }

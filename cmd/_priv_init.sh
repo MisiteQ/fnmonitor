@@ -1,0 +1,176 @@
+#!/bin/bash
+# ============================================================
+# fnmonitor 特权初始化（仅在 root 上下文调用）
+# 被 cmd/install_callback 与 cmd/upgrade_callback 引用。
+# fnOS 的 cmd/main 已被降权到包用户，此处的特权准备必须在
+# 安装/升级回调（root 上下文）中完成。
+# ============================================================
+APP_USER="${TRIM_USERNAME:-fnmonitor}"
+# 与 manifest / install_callback / upgrade_callback 保持一致：商店版包名是 fnmonitor.appstore
+APP_NAME="${TRIM_APPNAME:-fnmonitor.appstore}"
+
+# 1) 内核驱动：it87 / nct6775（风扇/温度传感器）。已加载时 modprobe 是 no-op，幂等安全。
+if [ "$(uname -m 2>/dev/null | grep -cE 'x86_64|i686|i386')" = "1" ]; then
+    modprobe -q it87 2>/dev/null || true
+    modprobe -q nct6775 2>/dev/null || true
+fi
+
+# 2) nf_conntrack + acct（用于「排除内网流量」）。已加载则跳过。
+if [ ! -e /proc/net/nf_conntrack ]; then
+    modprobe -q nf_conntrack 2>/dev/null || true
+fi
+if [ -e /proc/sys/net/netfilter/nf_conntrack_acct ]; then
+    echo 1 > /proc/sys/net/netfilter/nf_conntrack_acct 2>/dev/null || true
+fi
+if [ -e /proc/sys/net/ipv4/netfilter/nf_conntrack_acct ]; then
+    echo 1 > /proc/sys/net/ipv4/netfilter/nf_conntrack_acct 2>/dev/null || true
+fi
+
+# 3) smartctl setcap：给二进制加 CAP_SYS_RAWIO，不依赖组权限
+if command -v setcap >/dev/null 2>&1; then
+    _smartctl_bin="$(command -v smartctl 2>/dev/null || true)"
+    [ -n "$_smartctl_bin" ] && setcap cap_sys_rawio=ep "$_smartctl_bin" 2>/dev/null || true
+fi
+
+# 4) 设备/服务 socket ACL
+if command -v setfacl >/dev/null 2>&1; then
+    # 磁盘块设备
+    for dev in /dev/sd[a-z] /dev/nvme[0-9]n[0-9] /dev/sr[0-9]; do
+        [ -b "$dev" ] || continue
+        setfacl -m "g:${APP_USER}:rw" "$dev" 2>/dev/null || true
+    done
+    # /dev/port（仅 x86，SuperIO 直读 fallback）
+    [ -e /dev/port ] && setfacl -m "g:${APP_USER}:rw" /dev/port 2>/dev/null || true
+    # docker.sock / libvirt-sock
+    [ -e /var/run/docker.sock ] && setfacl -m "g:${APP_USER}:rw" /var/run/docker.sock 2>/dev/null || true
+    [ -e /var/run/libvirt/libvirt-sock ] && setfacl -m "g:${APP_USER}:rw" /var/run/libvirt/libvirt-sock 2>/dev/null || true
+
+    # 4a) fnOS 系统 SQLite 日志库（事件监控核心数据源）
+    #     父目录 +x 遍历，文件 +r 只读
+    for d in /usr/trim/var/eventlogger_service /usr/trim/var/backup_service; do
+        [ -d "$d" ] && setfacl -m "g:${APP_USER}:x" "$d" 2>/dev/null || true
+    done
+    for db in \
+        /usr/trim/var/eventlogger_service/logger_data.db3 \
+        /usr/trim/var/eventlogger_service/logger_data.db3-wal \
+        /usr/trim/var/eventlogger_service/logger_data.db3-shm \
+        /usr/trim/var/backup_service/basic_backup.db3 \
+        /usr/trim/var/backup_service/basic_backup.db3-wal \
+        /usr/trim/var/backup_service/basic_backup.db3-shm; do
+        [ -f "$db" ] && setfacl -m "g:${APP_USER}:r" "$db" 2>/dev/null || true
+    done
+
+    # 4b) 影视/相册/音乐库（trim.media / trim.photos / trim.music）
+    #     【2026-12-14 决策】不再在安装时自动 setfacl。
+    #     这些是其他应用的私有数据库，fnmonitor 以包用户运行时读不到属正常现象，
+    #     由设置页诊断提示用户在 NAS SSH 手动执行 setfacl（权限显式授予，透明可控）。
+    #     自动修复既可能因安装时序（先装 fnmonitor 后装影视库）失效，
+    #     也容易在官方审核中被质疑越权读取第三方应用数据。
+fi
+
+# 5) 应用数据目录所有权交给 fnmonitor，保证 server.py 可写
+chown -R "${APP_USER}:${APP_USER}" "${TRIM_PKGVAR}" 2>/dev/null || true
+
+# 6) 桌面入口 ui/config 同步到系统路径（root 权限）
+#    运行期 fnmonitor 用户无权限写系统路径，安装/升级时由 root 完成同步。
+#    应用自身的 ui/config 已由 fnOS 解包到 $APP_DEST/ui/config，
+#    此处把它复制到 fnOS 的各应用注册目录。
+SRC_UI_CFG="${TRIM_APPDEST}/ui/config"
+if [ -f "$SRC_UI_CFG" ]; then
+    for dst in \
+        "/var/apps/${APP_NAME}/ui/config" \
+        "/usr/trim/apps/${APP_NAME}/ui/config" \
+        "/var/lib/fnos/apps/${APP_NAME}/ui/config" \
+        "/usr/local/apps/@appcenter/${APP_NAME}/ui/config"; do
+        _dst_dir="$(dirname "$dst")"
+        if [ -d "$_dst_dir" ]; then
+            cp -f "$SRC_UI_CFG" "$dst" 2>/dev/null || true
+        fi
+    done
+    # 动态存储池路径
+    while IFS= read -r _mp; do
+        for _pool in "/$_mp/@appcenter/${APP_NAME}/ui/config"; do
+            _dst_dir="$(dirname "$_pool")"
+            [ -d "$_dst_dir" ] && cp -f "$SRC_UI_CFG" "$_pool" 2>/dev/null || true
+        done
+    done < <(awk '{print $2}' /proc/mounts 2>/dev/null | grep -E '^/vol')
+fi
+
+# 7) 桌面入口数据库同步（root 跑 psql）
+#    运行期 fnmonitor 用户无法 sudo -u postgres psql，
+#    安装/升级时以 root 同步 appcenter/trim_sac 数据库。
+#
+#    【关键认知 2026-12-13】trim_http_cgi 启动时从 trim_sac.entry 表读注册列表
+#    （不是 appcenter.app_service！），如果 entry 行的 gateway_socket / gateway_prefix
+#    为空，trim_http_cgi 不会注册 /app/fnmonitor 反代 → 桌面点开 404 "Not Found"。
+#    appcenter.app_service 只是应用中心展示用，不影响反代。
+LAUNCH="${APP_NAME}.Application"
+APP_NAME_DB="${APP_NAME}"
+GW_SOCK="/var/apps/${APP_NAME}/target/fnmonitor.sock"
+GW_PREFIX="/app/fnmonitor"
+# 必须带 http:// 前缀（跟 fndepot / fntermx 等正常应用一致），
+# 缺了会让 trim_nginx 桌面带 cookie 访问时回 404 "Not Found"
+GW_URL="http://\${host}/app/fnmonitor"
+
+# 7a+7b) 定义一个函数，立即跑 psql 修 trim_sac.entry 和 appcenter.app_service
+#    【关键认知 2026-12-13】trim_http_cgi 启动时从 trim_sac.entry 表读注册列表
+#    （不是 appcenter.app_service！），如果 entry 行的 gateway_socket / gateway_prefix
+#    为空，trim_http_cgi 不会注册 /app/fnmonitor 反代 → 桌面点开 404 "Not Found"。
+#
+#    【关键认知 2026-12-13 续】fnOS daemon 会在 install_callback 之后物化 ui/config，
+#    把 entry 表里的 gateway_socket/gateway_prefix 重新写回空值。所以只跑一次 psql 不够，
+#    必须在 install_callback 返回后再延迟跑一次（避开 daemon 物化窗口）。
+fnmon_sync_gateway_db() {
+    sudo -u postgres psql -d trim_sac <<SQL_ENTRY 2>/dev/null || true
+DO \$\$
+BEGIN
+  IF EXISTS (SELECT 1 FROM entry WHERE app_name = '${APP_NAME_DB}' AND service_name = '${LAUNCH}') THEN
+    UPDATE entry SET
+      gateway_socket = '${GW_SOCK}',
+      gateway_prefix = '${GW_PREFIX}'
+    WHERE app_name = '${APP_NAME_DB}' AND service_name = '${LAUNCH}';
+  END IF;
+END
+\$\$;
+SQL_ENTRY
+
+    sudo -u postgres psql -d appcenter <<SQL_SVC 2>/dev/null || true
+DO \$\$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app_service WHERE service_name = '${LAUNCH}') THEN
+    UPDATE app_service SET
+      gateway_socket = '${GW_SOCK}',
+      gateway_prefix = '${GW_PREFIX}',
+      url = '${GW_URL}',
+      default_url = '${GW_URL}'
+    WHERE service_name = '${LAUNCH}';
+  END IF;
+END
+\$\$;
+SQL_SVC
+}
+
+# 立即跑一次（兜底：fnOS 物化 ui/config 时可能漏写 gateway 字段）
+# 根治方案是 server.py 的 open_mode 默认 iframe，让 fnOS 自动物化正确。
+# 这里的 psql 只是双保险，不是主路径。
+fnmon_sync_gateway_db
+
+# 7b) 尝试 Python 同步 open_mode / port（config.json 存在时才执行）
+if [ -f "${TRIM_APPDEST}/server.py" ] && [ -f "${TRIM_PKGVAR}/config.json" ]; then
+    python3 - <<'PYEOF' 2>/dev/null || true
+import json, os, sys
+sys.path.insert(0, os.environ.get("TRIM_APPDEST", ""))
+try:
+    cfg = {}
+    cfg_path = os.path.join(os.environ.get("TRIM_PKGVAR", ""), "config.json")
+    if os.path.isfile(cfg_path):
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+    mode = str(cfg.get("open_mode") or "").lower() or None
+    port = int(cfg.get("port") or 0)
+    import server
+    server.sync_launcher_db(mode=mode, port=port)
+except Exception:
+    pass
+PYEOF
+fi

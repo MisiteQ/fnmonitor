@@ -1,7 +1,8 @@
 {
     "defaults": {
-        "run-as": "root"
+        "run-as": "package"
     },
     "username": "fnmonitor",
-    "groupname": "fnmonitor"
+    "groupname": "fnmonitor",
+    "join-groups": ["disk", "docker", "systemd-journal", "libvirt"]
 }

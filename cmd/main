@@ -1,10 +1,16 @@
 #!/bin/bash
 # ============================================================
-# fnmonitor - 飞牛监控 生命周期主脚本
+# fnmonitor - fnMonitor 生命周期主脚本
 # 用法: main {start|stop|restart|status|log [N]}
 # 返回码: 0=成功/运行中  3=未运行  1=失败
+#
+# 安全模型（应用中心审核要求）：
+#   config/privilege 设 run-as=package 后，fnOS 已把本脚本以包用户
+#   (fnmonitor) 身份运行。此处不需要也不能再调 runuser/sudo。
+#   所有特权操作（modprobe/setfacl/setcap/chown）放在
+#   cmd/install_callback 与 cmd/upgrade_callback（root 上下文）中执行。
 # ============================================================
-APP_NAME="${TRIM_APPNAME:-fnmonitor}"
+APP_NAME="${TRIM_APPNAME:-fnmonitor.appstore}"
 PID_FILE="${TRIM_PKGVAR}/server.pid"
 LOG_FILE="${TRIM_PKGVAR}/server.log"
 APP_DIR="${TRIM_APPDEST}"
@@ -65,6 +71,7 @@ start() {
         echo "错误：系统中未找到 python3，无法启动监控服务" > "$TRIM_TEMP_LOGFILE"
         exit 1
     fi
+
     cd "$APP_DIR" || { echo "错误：无法进入应用目录 $APP_DIR" > "$TRIM_TEMP_LOGFILE"; exit 1; }
     # 限制 glibc 多线程 malloc arena 数量（默认最多 8×核数）。Python 线程池服务在
     # 多核 NAS 上 RSS 常因 arena 碎片虚高到数百 MB，压到 2 后内存占用可下降数倍
@@ -72,7 +79,11 @@ start() {
     if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt "$LOG_MAX_BYTES" ]; then
         mv -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || : > "$LOG_FILE"
     fi
-    nohup "$PYTHON" "$APP_DIR/server.py" --port "$PORT" --data-dir "$TRIM_PKGVAR" >> "$LOG_FILE" 2>&1 &
+
+    # fnOS 已按 config/privilege 的 run-as=package 把本脚本降权到 fnmonitor 用户运行，
+    # 直接 nohup 启动 server.py 即可，不要再调 runuser/sudo（会报 may not be used by non-root）。
+    nohup "$PYTHON" "$APP_DIR/server.py" --port "$PORT" --data-dir "$TRIM_PKGVAR" \
+        >> "$LOG_FILE" 2>&1 &
     echo $! > "$PID_FILE"
     sleep 1.5
     if is_running; then

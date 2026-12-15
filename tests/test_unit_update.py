@@ -255,7 +255,7 @@ class UpdateSafetyTest(unittest.TestCase):
             f.write(b"not-an-fpk")
         with mock.patch.object(self.S, "_appcenter_daemon_available", return_value=False), \
                 mock.patch.object(self.S.os, "name", "posix"), \
-                mock.patch.dict(self.S.os.environ, {"TRIM_APPDEST": "/var/apps/fnmonitor/target"}):
+                mock.patch.dict(self.S.os.environ, {"TRIM_APPDEST": "/var/apps/fnmonitor.appstore/target"}):
             ok, msg = self.um.install_fpk(p)
         self.assertFalse(ok)
         self.assertIn("应用中心升级通道", msg)

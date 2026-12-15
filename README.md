@@ -1,20 +1,20 @@
 > **⚠️ 重要提示**：因飞牛官方应用开发的更新，当前 fnOS 内测最新版本系统已无法自动更新本应用，请大家暂时自行下载安装。
 
-# 飞牛监控 fnMonitor
+# fnMonitor
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.42.29-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.42.32-blue">
   <img alt="fnOS" src="https://img.shields.io/badge/fnOS-x86%20%7C%20arm64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-orange">
 </p>
 
 飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（企业微信 / 钉钉 / 飞书 / Bark / PushPlus / 企业微信应用 / Webhook 共 7 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
 
-- 当前版本：**v2.42.29**
+- 当前版本：**v2.42.32**
 - 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）、**[prcyu](https://github.com/prcyu)**（FN EVO 4 / IT8613E 风扇与电压寄存器直读）
-- 适用平台：fnOS **x86 + arm64**（最低系统版本 0.9.0）
+- 适用平台：fnOS **x86 + arm64**（最低系统版本 1.2.0）
 - 默认端口：**8777**（可改）
-- 运行身份：**root**（需访问 sysfs 风扇转速读取、docker.sock、virsh（libvirt）、smartctl 与 /proc 跨用户进程信息）
+- 运行身份：**fnmonitor（非 root）**——特权操作（modprobe / setfacl / setcap / psql）仅在安装/升级回调中以 root 一次性完成，长期运行进程降权到包用户
 - 相关项目：**[Q飞牛+](https://github.com/MisiteQ/qfnplus-ha)** —— 把 fnmonitor 数据接入 Home Assistant 的 HACS 集成（纯只读，60+ 实体：CPU/内存/磁盘 SMART/GPU/Docker/网卡流量/功耗用电等）
 
 ## 🖼 界面预览
@@ -51,31 +51,23 @@
 - **容器**：容器列表与资源占用、启动 / 重启 / 停止（可撤销）、端口占用、内置应用统计（相册 / 影视 / 音乐）
 - **虚拟机**：飞牛虚拟机（QEMU/KVM + libvirt）列表、CPU / 内存 / 磁盘读写 / 网速实时读数、IP 地址、磁盘与网卡详情；开机 / 关机 / 重启 / 挂起 / 恢复 / 强制关机（危险操作二次确认，可撤销）；本机没有 virsh 时自动隐藏该页
 - **UPS**：读取 fnOS「UPS 电源管理」的 NUT 数据（只读，不接管），展示市电 / 电池状态、输入输出电压、负载、功率、电池电量与续航；支持瓦力方程、APC / 施耐德、伊顿、CyberPower、山特、科士达、雷迪司、维谛、台达、华为等常见品牌，兼容 `usbhid-ups` / `nutdrv_qx` / `snmp-ups` 的变量差异；可填写远程 NUT 主机与端口，内置「识别诊断」面板
-- **设置**：服务与采集、提醒阈值、功耗与电费、外观（深浅色 / 主色 / 点阵数字 / 字号 / 动效）、登录口令、数据目录与导出、一键健康报告、在线更新；修改即保存，可撤销
+- **设置**：服务与采集、提醒阈值、功耗与电费、外观（深浅色 / 主色 / 点阵数字 / 字号 / 动效）、登录口令、数据目录与导出、一键健康报告；修改即保存，可撤销
 - **界面**：点阵数字与大圆角卡片设计、编辑布局（拖动排序 / 显示隐藏）、全局搜索（/）与键盘快捷键、手机与平板自适应、跟随系统减少动态效果
 
 ## 📦 安装
 
 > [!WARNING]
-> **升级到 v2.42.10 需要手动安装一次（仅这一次）。** v2.42.9 及更早版本的应用内「自动更新」只负责下载 fpk，随后调用的 `appcenter-cli install-fpk` 对已安装的应用会直接退出、并不真正升级，所以表现为「下载了最新版但没有自动安装」。
->
-> 请按下方「方式二：手动安装 FPK」操作：fpk 已经下载在你的 NAS 上（应用内提示的 `数据目录/update/fnmonitor-2.42.10-<架构>.fpk`），也可以从 [Releases](https://github.com/MisiteQ/fnmonitor/releases/tag/2.42.10) 或 FnDepot 重新下载。
->
-> v2.42.10 起升级通道已改为应用中心 daemon RPC（与 fnOS 网页端「保留数据升级」同一链路），**装好这一版之后，后续版本即可正常使用应用内自动更新**。
+> **应用中心版已禁用内置在线更新**。上架飞牛应用中心后，请通过应用中心的「检查更新」升级。GitHub Releases 的手动安装版仍保留内置更新。
 
-### 方式一：FnDepot 应用源（推荐）
+### 方式一：飞牛应用中心（推荐）
 
-在飞牛 fnOS 上安装 [FnDepot](https://github.com/EWEDLCM/FnDepot) 客户端后，添加作者的应用源即可搜索「飞牛监控」一键安装 / 升级：
-
-```
-https://github.com/MisiteQ/FnDepot
-```
+在飞牛 fnOS 应用中心搜索「fnMonitor」一键安装 / 升级。
 
 ### 方式二：手动安装 FPK
 
-1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载：`fnmonitor-2.42.29.fpk`（通用包，x86 / arm64 通装）
+1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.32-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.32-arm.fpk`（飞牛 ARM 机型）
 2. 飞牛 OS → **应用中心** → 左下角 **手动安装** → 选择 fpk 文件
-3. 安装后从桌面打开 **飞牛监控**，或直接访问 `http://<NAS_IP>:8777`
+3. 安装后从桌面打开 **fnMonitor**，或直接访问 `http://<NAS_IP>:8777`
 
 > 若「手动安装」入口被关闭，SSH 执行：`appcenter-cli manual-install enable`
 
@@ -83,9 +75,11 @@ https://github.com/MisiteQ/FnDepot
 
 需要安装 [fnpack](https://developer.fnnas.com/docs/cli/fnpack/) 命令行工具（Windows 下也可直接把 `fnpack.exe` 放到项目根目录，打包脚本会优先使用）。
 
-构建脚本会自动读取 `manifest` 中的版本号，**一次构建产出一个通用单包（platform=all）**：
+构建脚本会自动读取 `manifest` 中的版本号，**一次构建产出三个包**：
 
-- `fnmonitor-<版本>.fpk`（通用包，x86 / arm64 通装）
+- `fnmonitor-<版本>-x86.fpk`（GitHub 自分发 x86，TCP+socket 双模式，含内置更新）
+- `fnmonitor-<版本>-arm.fpk`（GitHub 自分发 arm，TCP+socket 双模式，含内置更新）
+- `fnmonitor.appstore.fpk`（商店通用包，platform=all，禁用内置更新，走应用中心升级）
 
 ### Windows（PowerShell 5+）
 
@@ -100,7 +94,7 @@ https://github.com/MisiteQ/FnDepot
 bash build.sh
 ```
 
-> 打包过程中脚本会临时把 `manifest` 的 `platform` 字段改为 `all`（通用单包），结束后自动恢复原值；发布新版本时只需修改 `manifest` 的 `version` 与 `changelog` 后重新执行脚本。
+> 打包过程中脚本会临时切换 `manifest` 的 `platform` 字段与 `FNMON_APPSTORE` 环境变量，结束后自动恢复原值；发布新版本时只需修改 `manifest` 的 `version` 与 `changelog` 后重新执行脚本。
 
 ## 📁 项目结构
 
@@ -108,7 +102,7 @@ bash build.sh
 manifest                飞牛应用清单（版本、显示名、端口、权限、更新日志）
 wizard/                 安装向导（端口 / 数据目录 / 采集间隔等）
 cmd/                    飞牛生命周期脚本（安装回调、启动、卸载清理、升级等）
-config/                 飞牛权限与资源声明（以 root 运行）
+config/                 飞牛权限与资源声明（以包用户 fnmonitor 运行，非 root）
 app/server.py           后端：采集 + SQLite 历史 + HTTP API（零依赖）
 app/www/index.html      前端：单文件面板（构建产物，请勿直接修改）
 ui-src/                 前端源码（修改后执行 sh tools/build_ui.sh 生成 index.html）
@@ -120,9 +114,9 @@ make_icon.py            应用图标生成（不覆盖已有图标）
 
 ## 🔒 隐私与安全
 
-- **建议开启登录口令**：应用以 root 运行并可控制 Docker。未开启口令时，面板只响应 IP / localhost / 局域网主机名（`.local` `.lan` `.home` `.internal` `.localdomain` `.home.arpa`、单段主机名）访问；需要通过域名（FN Connect、DDNS、反向代理）访问时，请先在局域网内用 IP 打开面板开启口令
-- **忘记口令**：SSH 登录 NAS，编辑 `/var/apps/fnmonitor/var/config.json`，删除 `"auth_password_hash"` 一行（或把 `"auth_enabled"` 改为 0），在应用中心重启「飞牛监控」后，在局域网内用 IP 打开面板重新设置
-- **在线更新**：安装包必须通过 SHA-256 校验才会安装，不会重装同版本或降级
+- **建议开启登录口令**：应用以非 root 的 `fnmonitor` 用户运行，可读取 Docker 容器状态与系统事件。未开启口令时，面板只响应 IP / localhost / 局域网主机名（`.local` `.lan` `.home` `.internal` `.localdomain` `.home.arpa`、单段主机名）访问；需要通过域名（FN Connect、DDNS、反向代理）访问时，请先在局域网内用 IP 打开面板开启口令
+- **忘记口令**：SSH 登录 NAS，编辑 `/var/apps/fnmonitor.appstore/var/config.json`，删除 `"auth_password_hash"` 一行（或把 `"auth_enabled"` 改为 0），在应用中心重启「fnMonitor」后，在局域网内用 IP 打开面板重新设置
+- **应用中心版已禁用内置在线更新**：请通过飞牛应用中心升级
 - **EC 风扇读取**：部分商用机（NEC / 联想）的风扇转速需通过硬件 I/O 端口读取，默认关闭，可在 设置 → 实验性 · EC 风扇读取 中开启
 - 所有监控数据（实时指标、历史趋势、流量与功耗统计）均保存在 NAS 本机 SQLite 数据库，不上传任何第三方服务器
 - 纯 Python 标准库实现，**零第三方依赖、完全离线可用**，不与任何外部服务通信
@@ -173,6 +167,8 @@ fnmonitor 不直接接管 USB，而是只读 fnOS「UPS 电源管理」已经启
 
 | 版本      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v2.42.32 | **🏪 飞牛应用中心上架版 · 去 root 化 + 强制鉴权 + 统一网关适配**<br><br>① **去 root 化**：`run_as=package`，特权操作（modprobe / setfacl / setcap / psql）全部移至 install/upgrade 回调以 root 一次性执行，运行期降权到 `fnmonitor` 包用户<br>② **强制鉴权**：所有 API 无例外鉴权，未设口令也返回 401，setup_mode 放行设置口令接口；网关身份判定改为 `X-Trim-*` 请求头优先，修复回源误判<br>③ **统一网关适配**：`ui/config` 新增 `control` 字段（accessPerm/fullUrlPerm/portPerm/pathPerm 全 readonly），fnOS 自动物化网关路由，桌面入口正常打开<br>④ **回调脚本重构**：`_common.sh` + `_priv_init.sh` 公共脚本抽取，install/upgrade 共用；影视/相册/音乐库 setfacl 改为诊断提示<br>⑤ **virsh 修复**：统一使用 `qemu:///system` 连接，绕开非 root session 运行时目录创建<br>⑥ **APPSTORE_MODE 双模式**：通过 `FNMON_APPSTORE` 环境变量切换商店版/自分发版，一次打包脚本产出三个 fpk |
+| v2.42.30 | **🛡 权限诊断提示文案优化 + 安装脚本精简**<br><br>① **setfacl 修复命令改为单行**：分号串联「主库 + WAL/SHM 附属文件 + 父目录遍历」，用户在 SSH 一次粘贴一次回车即可执行；此前多行命令被部分 SSH 客户端吞掉，复制后第 2、3 条静默丢失（实测踩坑）<br>② **重启指引明确**：改为「fnOS 桌面 → 应用中心 → fnMonitor → 停止 → 启动」，不再写不存在的 `systemctl restart fnmonitor`（fnmonitor 走 fnOS 自己的进程管理，不是 systemd 托管）<br>③ **安装脚本不再自动 setfacl 影视/相册/音乐库**：trim.media / trim.photos / trim.music 是其他应用的私有数据库，fnmonitor 以包用户运行时读不到属正常现象，权限由用户在 SSH 显式授予、透明可控；自动修复既可能因安装时序（先装 fnmonitor 后装影视库）失效，也容易在官方审核中被质疑越权读取第三方数据 |
 | v2.42.29 | **🌐 排除同网段（内网）流量开关（Issue #41）+ 📦 通用单包**（感谢 [@junyi5d](https://github.com/junyi5d) 反馈）<br><br>① **新增「排除同网段（内网）流量」独立开关**：在「排除 Docker 网桥流量」之外，通过 conntrack 旁路统计「本机 ↔ 本网段互访」字节（NAS ↔ 路由器 / 笔记本 / Jellyfin 客户端等），从今日 / 本月 / 开机累计中扣掉，让流量数字更接近真实外网用量<br>② **多网卡自适应**：自动识别物理网卡实际子网掩码（/24 /22 /16 均可），跳过 Docker / VPN / 虚拟网卡网段，只认 RFC1918 私网（10/8、172.16/12、192.168/16），公网直连不误扣<br>③ **零依赖降级**：首次开启自动 `modprobe nf_conntrack` 并开启 `nf_conntrack_acct` 字节计数；内核不支持时开关自动失效、老行为不变<br>④ **📦 安装包改为通用单包**：`platform=all`，x86 与 arm64 通装，不再区分 `-x86.fpk` / `-arm.fpk` 两个产物（fnmonitor 是纯 Python 无原生二进制，合并零成本） |
 | v2.42.28 | **🌀 FN EVO 4 (IT8613E) 风扇与电压直读（Issue #46）**（感谢 [@prcyu](https://github.com/prcyu) 实机排查与 PR #51）<br><br>① **IT8613E 寄存器直读**：主线 `it87` 驱动不识别芯片 ID `0x8613`，hwmon 永远为空。新增 `_it87_direct_fans()` / `_it87_direct_volts()` 在 x86 + root 下只读 SuperIO 监控寄存器（LDN4 基址 + 5 = `0x0a35`），绕过内核驱动取风扇转速与电压，不修改任何控制寄存器，不影响风扇控制<br>② **风扇通道** 16-bit 计数寄存器（`0x0d/0x0e/0x0f` + `0x18/0x19/0x1a`），分频固定为 2；电压 11mV/格、VSB/Vbat 22mV/格<br>③ **电压通道** 标记为「主板电压 N」，避免把未公开引脚猜成 +12V/+5V<br>④ `/api/fan_diag` 诊断接口补充直读端口与读数<br>⑤ 修复前端「查看诊断数据」链接被当作纯文本显示的问题（`setText` → `setHTML`） |
 | v2.42.27 | **🚨 紧急修复 ARM 版启动即死机（Issue #49）**<br><br>① **SuperIO 探测 / EC 邮箱探测严格限定 x86**（Issue #49）：ARM（RK3399 / RK3588）上 `/dev/port` 的 read 是直接访问低 64KB 物理内存（而非 x86 IO 端口语义），RK3399 低地址是保留区，一读写就总线挂死 → DesignWare 硬件看门狗 1 分钟静默硬复位整台机器。现 ARM 上绝不打开 `/dev/port`<br>② **fpk 包内 bash 脚本统一为 LF 行尾**（Issue #49）：`cmd/main`、`install_callback`、`config_callback`、`upgrade_callback` 原本全是 CRLF，appcenter 执行 `main start` 直接 `$'\r': command not found` 语法报错。新增 `.gitattributes` 永久锁定 `cmd/*` / `manifest` / `app/server.py` / `ui-src/*` 为 LF，杜绝 Windows 仓库再污染<br>③ Issue #46 诊断结论：EVO 4 N150 的 `/sys/class/hwmon/*` 下没有任何 `fan*_input` 文件，说明内核层未注册风扇通道（不是软件采集问题）；建议手动 `modprobe it87 force_id=0x8613` 验证 |

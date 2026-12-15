@@ -4,11 +4,11 @@
         "name": "MisiteQ 应用源",
         "author": "MisiteQ",
         "homepage": "https://github.com/MisiteQ/fnmonitor",
-        "description": "飞牛监控 fnmonitor 官方发布源：fnOS 系统监控面板，实时监控 CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU 与 Docker。"
+        "description": "fnMonitor 官方发布源：fnOS 系统监控面板，实时监控 CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU 与 Docker。"
     },
     "apps": {
         "fnmonitor": {
-            "display_name": "飞牛监控",
+            "display_name": "fnMonitor",
             "desc": "<b>fnOS 系统监控面板</b>：实时监控 CPU、内存、磁盘、网络、温度、功耗与 GPU，Docker 容器资源占用，端口占用与内置应用统计，支持历史趋势记录与数据持久化。<br><br>🏠 总览仪表盘（系统资源 + 硬盘 + 趋势合并一页）| 🐳 Docker · 端口 | ⚙️ 设置",
             "platform": [
                 "x86",
@@ -17,20 +17,54 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.29/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.32/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
             "maintainer_url": "https://github.com/MisiteQ",
-            "run_as": "root",
+            "run_as": "package",
             "install_type": "",
             "is_docker": false,
-            "service_port": "8777",
+            "service_port": "",
             "releases": {
+                "2.42.32": {
+                    "changelog": "v2.42.32 飞牛应用中心上架版：去 root 化 + 强制鉴权 + 统一网关适配<br>① 去 root 化：run_as=package，特权操作全部移至 install/upgrade 回调以 root 一次性执行，运行期降权到 fnmonitor 包用户<br>② 强制鉴权：所有 API 无例外鉴权，未设口令也返回 401；网关身份判定改为 X-Trim-* 请求头优先<br>③ 统一网关适配：ui/config 新增 control 字段，fnOS 自动物化网关路由<br>④ 回调脚本重构：_common.sh + _priv_init.sh 公共脚本抽取<br>⑤ virsh 修复：统一使用 qemu:///system 连接<br>⑥ APPSTORE_MODE 双模式：一次打包产出三个 fpk（x86/arm/appstore）",
+                    "updated_at": "2026-12-15T16:30:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.32/fnmonitor-2.42.32-x86.fpk",
+                            "sha256": "d45668ef867ba5c338ee3393eeb196ecf5e03a788ed697044a260f948dacbc91",
+                            "size": 756989
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.32/fnmonitor-2.42.32-arm.fpk",
+                            "sha256": "8ff9a0df7c6d23541d86449746407ceceae4d174650d1920438f41186af13e1e",
+                            "size": 756992
+                        }
+                    }
+                },
+                "2.42.30": {
+                    "changelog": "v2.42.30 权限诊断提示文案优化 + 安装脚本精简<br>① setfacl 修复命令改为单行：分号串联主库 + WAL/SHM 附属文件 + 父目录遍历，一次粘贴一次回车即执行（此前多行命令被 SSH 客户端吞掉、用户复制后第 2、3 条静默丢失）<br>② 重启指引改为「应用中心停止→启动」，不再写不存在的 systemctl restart fnmonitor<br>③ 安装脚本不再自动 setfacl 影视/相册/音乐库：这些是其他应用的私有数据库，权限由用户在 SSH 显式授予，保持纯非 root 运行，规避官方审核越权读取第三方数据的质疑",
+                    "updated_at": "2026-12-14T13:30:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.30/fnmonitor-2.42.30.fpk",
+                            "sha256": "88b7d487a8306c22396c2a3978cbc679abd5424dd4a56be5e3a91dda2bedba7d",
+                            "size": 759640
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.30/fnmonitor-2.42.30.fpk",
+                            "sha256": "88b7d487a8306c22396c2a3978cbc679abd5424dd4a56be5e3a91dda2bedba7d",
+                            "size": 759640
+                        }
+                    }
+                },
                 "2.42.29": {
                     "changelog": "v2.42.29 排除同网段（内网）流量开关（Issue #41）+ 通用单包<br>① 新增「排除同网段（内网）流量」独立开关：通过 conntrack 旁路统计「本机 ↔ 本网段互访」字节（NAS ↔ 路由器 / 笔记本 / Jellyfin 客户端等），从今日 / 本月 / 开机累计中扣掉<br>② 多网卡自适应：自动识别物理网卡实际子网掩码（/24 /22 /16 均可），跳过 Docker / VPN / 虚拟网卡网段，只认 RFC1918 私网，公网直连不误扣<br>③ 零依赖降级：首次开启自动 modprobe nf_conntrack 并开启 acct 计数；内核不支持时开关自动失效、老行为不变<br>④ 安装包改为通用单包：platform=all，x86 与 arm64 通装，不再区分 -x86.fpk / -arm.fpk",
                     "updated_at": "2026-12-09T12:00:00+08:00",
-                    "os_min_version": "0.9.0",
+                    "os_min_version": "1.2.0",
                     "packages": {
                         "x86": {
                             "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.29/fnmonitor-2.42.29.fpk",

@@ -5,7 +5,7 @@
 # （登录口令哈希、端口、数据目录、在线更新开关、功耗参数等）。server 会实时读取，无需重启。
 #
 # 忘记登录口令的恢复方法：SSH 登录 NAS，编辑 ${TRIM_PKGVAR}/config.json
-# （通常为 /var/apps/fnmonitor/var/config.json），删除 "auth_password_hash" 一行
+# （通常为 /var/apps/fnmonitor.appstore/var/config.json），删除 "auth_password_hash" 一行
 # （或把 "auth_enabled" 改为 0），然后在应用中心重启「飞牛监控」，再在局域网内
 # 用 IP 地址打开面板重新设置口令。
 # ============================================================

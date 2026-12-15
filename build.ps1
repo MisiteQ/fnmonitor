@@ -4,7 +4,10 @@
 # 前提: 已安装 Python 3
 #       fnpack：优先使用本目录 fnpack.exe，其次取 PATH 中的 fnpack
 #       官方文档 https://developer.fnnas.com/docs/cli/fnpack/
-# 产物: fnmonitor-<版本>-x86.fpk 与 fnmonitor-<版本>-arm.fpk
+# 产物:
+#   fnmonitor-<版本>-x86.fpk       （GitHub 自分发 x86 包，TCP+socket 双模式）
+#   fnmonitor-<版本>-arm.fpk      （GitHub 自分发 arm 包，TCP+socket 双模式）
+#   fnmonitor.appstore.fpk        （商店通用包，platform=all，TCP 8777）
 # ============================================================
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -21,7 +24,7 @@ if (-not $pyExe) {
     }
 }
 
-Write-Host "[1/5] 从 ui-src 重建前端..." -ForegroundColor Cyan
+Write-Host "[1/6] 从 ui-src 重建前端..." -ForegroundColor Cyan
 # app/www/index.html 是 ui-src 的生成产物，直接改它会导致 CI 的
 # 「index.html 与 ui-src 不一致」检查失败；打包前强制重建，避免产物漂移。
 $sh = Get-Command sh -ErrorAction SilentlyContinue
@@ -48,12 +51,12 @@ if ($sh -and $pyExe) {
     Write-Host "  未找到 sh/python，跳过前端重建；请确认 app/www/index.html 与 ui-src 一致" -ForegroundColor Yellow
 }
 
-Write-Host "[2/5] 生成应用图标..." -ForegroundColor Cyan
+Write-Host "[2/6] 生成应用图标..." -ForegroundColor Cyan
 if ($pyExe) { & $pyExe make_icon.py } else { python make_icon.py }
 if ($LASTEXITCODE -ne 0) { throw "图标生成失败：请检查 Python 环境" }
 
 # 清理 Python 字节码缓存：fnpack 会打包 app/ 下全部文件，__pycache__ 一旦残留（本地跑过服务/测试）就会混入 fpk
-# 构建前强制双清理：先删所有 __pycache__ 目录，再兜底删散落的 .pyc/.pyo 文件，最后做残留检查
+Write-Host "[3/6] 清理 Python 字节码缓存..." -ForegroundColor Cyan
 Get-ChildItem -Path $root -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 Get-ChildItem -Path $root -Recurse -File -Include "*.pyc","*.pyo" -ErrorAction SilentlyContinue |
@@ -66,7 +69,7 @@ if ($appPyc) {
     exit 1
 }
 
-Write-Host "[3/5] 检查 fnpack..." -ForegroundColor Cyan
+Write-Host "[4/6] 检查 fnpack..." -ForegroundColor Cyan
 if (Test-Path ".\fnpack.exe") {
     $fnpack = ".\fnpack.exe"
 } else {
@@ -80,7 +83,7 @@ if (-not $fnpack) {
     exit 1
 }
 
-Write-Host "[4/5] 读取 manifest 版本号..." -ForegroundColor Cyan
+Write-Host "[5/6] 读取 manifest 版本号..." -ForegroundColor Cyan
 $manifestPath = Join-Path $root "manifest"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $orig = [System.IO.File]::ReadAllText($manifestPath, $utf8NoBom)
@@ -91,23 +94,67 @@ if (-not $version) {
 }
 Write-Host "版本号: $version" -ForegroundColor Green
 
-try {
-    # 单包双架构：fnmonitor 是纯 Python 无原生二进制，platform=all 通装 x86/arm
-    Write-Host "[5/5] 打包通用包（platform=all）..." -ForegroundColor Cyan
-    $swapped = [regex]::Replace($orig, '(?m)^platform=.*$', "platform=all")
+# 打包函数：切换 platform + 设置 FNMON_APPSTORE 环境变量 + fnpack build
+function Build-Package {
+    param(
+        [string]$Platform,
+        [string]$AppstoreMode,
+        [string]$OutputName
+    )
+    $manifestContent = [System.IO.File]::ReadAllText($manifestPath, $utf8NoBom)
+    $swapped = [regex]::Replace($manifestContent, '(?m)^platform=.*$', "platform=$Platform")
     [System.IO.File]::WriteAllText($manifestPath, $swapped, $utf8NoBom)
+
+    # 打包前再次清理 __pycache__
+    Get-ChildItem (Join-Path $root "app") -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+    $env:FNMON_APPSTORE = $AppstoreMode
+    Write-Host "  打包中: platform=$Platform, FNMON_APPSTORE=$AppstoreMode" -ForegroundColor Gray
     & $fnpack build
-    if ($LASTEXITCODE -ne 0) { throw "fnpack build (all) 失败" }
-    $out = "fnmonitor-$version.fpk"
-    Move-Item -Force "fnmonitor.fpk" $out
-    Write-Host "  -> $out" -ForegroundColor Green
+    $exitCode = $LASTEXITCODE
+    Remove-Item Env:\FNMON_APPSTORE -ErrorAction SilentlyContinue
+
+    if ($exitCode -ne 0) { throw "fnpack build ($Platform) 失败 (exit=$exitCode)" }
+
+    # fnpack 输出文件名基于 manifest 的 appname
+    $appname = ([regex]::Match($swapped, '(?m)^appname=(.+)$')).Groups[1].Value.Trim()
+    $defaultOut = "$appname.fpk"
+    if (Test-Path $defaultOut) {
+        if ($OutputName -and $OutputName -ne $defaultOut) {
+            Move-Item -Force $defaultOut $OutputName
+        }
+        Write-Host "  -> $OutputName" -ForegroundColor Green
+    } else {
+        Write-Host "  警告：未找到 $defaultOut，请检查 fnpack 输出" -ForegroundColor Yellow
+    }
 }
-finally {
-    # 无论成功与否，恢复源 manifest 的原始 platform
+
+try {
+    Write-Host "[6/6] 打包三个版本..." -ForegroundColor Cyan
+
+    # 1) GitHub 自分发 x86 包：FNMON_APPSTORE=0（TCP+socket 双模式）
+    Write-Host "`n  === 1/3 GitHub 自分发 x86 ===" -ForegroundColor Cyan
+    Build-Package -Platform "x86" -AppstoreMode "0" -OutputName "fnmonitor-$version-x86.fpk"
+
+    # 2) GitHub 自分发 arm 包：FNMON_APPSTORE=0
+    Write-Host "`n  === 2/3 GitHub 自分发 arm ===" -ForegroundColor Cyan
+    Build-Package -Platform "arm" -AppstoreMode "0" -OutputName "fnmonitor-$version-arm.fpk"
+
+    # 3) 商店通用包：platform=all, FNMON_APPSTORE=1（默认，TCP 8777 + 网关）
+    Write-Host "`n  === 3/3 商店通用包 (appstore) ===" -ForegroundColor Cyan
+    Build-Package -Platform "all" -AppstoreMode "1" -OutputName "fnmonitor.appstore.fpk"
+
+} finally {
+    # 无论成功与否，恢复源 manifest
     [System.IO.File]::WriteAllText($manifestPath, $orig, $utf8NoBom)
 }
 
 Write-Host ""
 Write-Host "打包完成！" -ForegroundColor Green
-Write-Host "  fnmonitor-$version.fpk （通用包，x86 / arm64 通装）" -ForegroundColor Green
-Write-Host "在飞牛 OS 应用中心 -> 左下角「手动安装」-> 选择该 fpk 安装。" -ForegroundColor Green
+Write-Host "  fnmonitor-$version-x86.fpk     （GitHub 自分发 x86，TCP+socket 双模式）" -ForegroundColor Green
+Write-Host "  fnmonitor-$version-arm.fpk     （GitHub 自分发 arm，TCP+socket 双模式）" -ForegroundColor Green
+Write-Host "  fnmonitor.appstore.fpk         （商店通用包，platform=all，TCP 8777）" -ForegroundColor Green
+Write-Host ""
+Write-Host "商店包在飞牛 OS 应用中心 -> 左下角「手动安装」-> 选择 fnmonitor.appstore.fpk" -ForegroundColor Green
+Write-Host "GitHub 自分发包将对应架构的 .fpk 拷贝到飞牛 OS，手动安装即可。" -ForegroundColor Green
