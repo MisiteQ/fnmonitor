@@ -3597,7 +3597,7 @@ setHTML(x.leg, memLegHTML(mp, mc));
 setHTML(x.procs, procRows(((S.procs || {}).processes || []).slice().sort((a, c) => c.rss - a.rss).slice(0, 6), 'rss'));
 setHTML(x.swap, +m.swap_total > 0 ? kvHTML([['已用', `${gb(m.swap_used)} GB（${F.d1(m.swap_percent)}%）`], ['总量', gb(m.swap_total) + ' GB']]) : kvHTML([['状态', '未启用交换分区']]));
 const it = memItems(o);
-setHTML(x.slots, it.length ? kvHTML(it.map(i => [esc(i.locator || '插槽'), i.present ? esc([i.manufacturer, i.size, [i.type, i.speed].filter(Boolean).join('-'), i.part].filter(Boolean).join(' · ')) : '<span class="faint">空</span>'])) : `<div class="card pad">${emptyHTML('未读取到内存插槽信息', '需要 root 权限运行 dmidecode')}</div>`);
+setHTML(x.slots, it.length ? kvHTML(it.map(i => [esc(i.locator || '插槽'), i.present ? esc([i.manufacturer, i.size, [i.type, i.speed].filter(Boolean).join('-'), i.part].filter(Boolean).join(' · ')) : '<span class="faint">空</span>'])) : `<div class="card pad">${emptyHTML('未读取到内存插槽信息', '该机型 / 系统未暴露 SMBIOS 内存信息')}</div>`);
 };
 },
 },
@@ -3808,7 +3808,11 @@ partRows.push(['其他板卡', w(p.extra_w)]);
 }
 }
 }
-setHTML(x.parts, has ? kvHTML(partRows) : '');
+const raplWarn = p.rapl_permission_issue ? (() => {
+const fixCmd = "sudo sh -c 'echo \"SUBSYSTEM==\\\"powercap\\\", ACTION==\\\"add\\\", TEST==\\\"/sys%p/energy_uj\\\", RUN+=\\\"/bin/chmod 0444 /sys%p/energy_uj\\\"\" > /etc/udev/rules.d/99-fnmonitor-rapl.rules; udevadm control --reload-rules; udevadm trigger --subsystem-match=powercap; chmod a+r /sys/class/powercap/intel-rapl:*/*/energy_uj /sys/class/powercap/intel-rapl:*/energy_uj'";
+return `<div class="note warn" style="margin-bottom:10px">⚠️ <b>CPU 功耗传感器权限未就绪</b><br><span class="faint">应用以非 root 运行，无法读取 RAPL 功耗（energy_uj 为 0400）。请在 SSH 执行以下命令后重启应用：</span><br><code style="display:block;margin-top:6px;padding:8px;background:var(--card-2);border-radius:6px;font-size:12px;word-break:break-all">${esc(fixCmd)}</code></div>`;
+})() : '';
+setHTML(x.parts, raplWarn + (has ? kvHTML(partRows) : ''));
 const en = ps.energy || {}, co = ps.cost || {}, ep = ps.estimation_params;
 const ppOn = !!(S.cfg && Array.isArray(S.cfg.power_price_periods) && S.cfg.power_price_periods.length);
 const rateTxt = ok(co.rate_yuan_per_kwh) ? (+co.rate_yuan_per_kwh).toFixed(3) : '';
@@ -5403,7 +5407,7 @@ card._sync = () => { $$('.numfield', card).forEach(n => n.sync && n.sync()); ROW
 card._sync();
 }
 function renderAuth(card) {
-card.innerHTML = `<div class="note warn auth-note">${ic('shield')}<span>飞牛监控以 root 权限运行，并能启动 / 停止 Docker 容器。即使只在局域网使用，也建议开启登录口令；通过域名或外网访问时必须开启。</span></div>
+card.innerHTML = `<div class="note warn auth-note">${ic('shield')}<span>飞牛监控可启动 / 停止 Docker 容器，并读取系统日志、硬件状态与存储信息。即使只在局域网使用，也建议开启登录口令；通过域名或外网访问时必须开启。</span></div>
 <div class="set-row inline"><div><div class="lbl">启用登录口令</div><div class="hint" data-ref="h1"></div></div><div class="ctl"><button class="switch" type="button" role="switch" aria-checked="false" data-ref="sw" aria-label="启用登录口令"></button></div></div>
 <div class="set-row block"><div><div class="lbl" data-ref="pwL">设置口令</div><div class="hint" data-ref="pwH"></div></div><div class="ctl pw-ctl"><div class="pw-fields"><input class="textfield" type="password" placeholder="当前口令" data-ref="old" autocomplete="current-password" aria-label="当前口令"><input class="textfield" type="password" placeholder="新口令（至少 6 位）" data-ref="pw" autocomplete="new-password" aria-label="新口令"></div><div class="pw-foot"><span class="pw-meter" data-ref="meter"><i></i><i></i><i></i><i></i></span><button class="btn primary" type="button" data-ref="pwBtn" disabled>保存口令</button></div></div></div>
 <div class="set-row inline" data-k="auth_session_days"><div><div class="lbl">会话有效期</div><div class="hint">登录后多少天内免输口令（1–365 天）</div></div><div class="ctl" data-ref="days"></div></div>
@@ -6515,6 +6519,7 @@ if (settingsBuilt) return; settingsBuilt = true;
 const nav = $('#setNav'), main = $('#setMain');
 SET_SCHEMA.forEach(g => {
 try {
+if (g.id === 'update' && (S.cfg && S.cfg.update_disabled)) return;
 nav.insertAdjacentHTML('beforeend', `<a href="#/settings" data-g="${g.id}">${ic(g.icon)}${g.title}</a>`);
 const grp = mount(`<section class="set-group" id="set-${g.id}"><h3>${g.title}</h3><p>${g.desc || ''}</p><div class="card set-card"></div></section>`);
 const card = grp.querySelector('.set-card');
@@ -6655,8 +6660,8 @@ navPages().forEach((p, k) => add('页面', PI[p][0], PI[p][1], () => go(p), Stri
 disksOf(S.o).forEach(d => add('硬盘', `${d.name} · ${vendorModel(d)}`, diskIcon(d), () => { if (S.page !== 'overview') go('overview'); openSheet('disk/' + encodeURIComponent(d.name)); }, isSleep(d) ? '休眠中' : smartState(d).lv === 'warn' ? '需留意' : '', (d.serial || '') + ' ' + KIND_TXT[diskKind(d)]));
 Docker.list().forEach(c => add('容器', c.name, 'box', () => { if (S.page !== 'docker') go('docker'); openSheet('ctr/' + encodeURIComponent(c.name)); }, ctrRun(c) ? '运行中' : '未运行', c.image + ' ' + c.ports));
 VMs.list().forEach(v => add('虚拟机', vmName(v), 'vm', () => { if (S.page !== 'vms') go('vms'); openSheet('vm/' + v.uuid); }, v.state_zh || '', v.name + ' ' + (v.ips || []).join(' ')));
-SET_SCHEMA.forEach(g => (g.items || []).forEach(x => add('设置', x.label, g.icon, () => focusSetting(x.k), g.title, (x.help || '') + ' ' + (typeof x.hint === 'string' ? x.hint : ''))));
-SET_SCHEMA.filter(g => g.custom).forEach(g => add('设置', g.title, g.icon, () => focusGroup(g.id), '分组', { auth: '密码 登录 口令 安全', update: '升级 版本 更新', thresholds: '阈值 告警 提醒 温度 cpu 内存 容量', data: '导出 csv 报告 目录', about: '关于 作者 github' }[g.id] || ''));
+SET_SCHEMA.filter(g => !(g.id === 'update' && (S.cfg && S.cfg.update_disabled))).forEach(g => (g.items || []).forEach(x => add('设置', x.label, g.icon, () => focusSetting(x.k), g.title, (x.help || '') + ' ' + (typeof x.hint === 'string' ? x.hint : ''))));
+SET_SCHEMA.filter(g => g.custom && !(g.id === 'update' && (S.cfg && S.cfg.update_disabled))).forEach(g => add('设置', g.title, g.icon, () => focusGroup(g.id), '分组', { auth: '密码 登录 口令 安全', update: '升级 版本 更新', thresholds: '阈值 告警 提醒 温度 cpu 内存 容量', data: '导出 csv 报告 目录', about: '关于 作者 github' }[g.id] || ''));
 add('操作', '切换浅色 / 深色', 'moon', toggleTheme, 'T'); add('操作', '编辑布局', 'layout', () => setEditing(true), 'E'); add('操作', '刷新全部数据', 'refresh', globalRefresh); add('操作', '全屏 / 退出全屏', 'expand', () => S.fsToggle && S.fsToggle(), 'F11'); add('操作', '生成健康报告', 'shield', () => doDownload('/api/report?format=html'), 'HTML'); add('操作', '键盘快捷键', 'key', () => openSheet('keys'), '?');
 this.items = it;
 },

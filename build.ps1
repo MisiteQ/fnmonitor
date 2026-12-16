@@ -70,18 +70,23 @@ if ($appPyc) {
 }
 
 Write-Host "[4/6] 检查 fnpack..." -ForegroundColor Cyan
-if (Test-Path ".\fnpack.exe") {
-    $fnpack = ".\fnpack.exe"
-} else {
+# 优先使用 D:\CODE\KEY\fnpack.exe（1.3.4+，支持 --key/--cert 签名），其次项目目录本地版本
+$candidates = @("D:\CODE\KEY\fnpack.exe", ".\fnpack.exe")
+$fnpack = $null
+foreach ($cand in $candidates) {
+    if (Test-Path $cand) { $fnpack = $cand; break }
+}
+if (-not $fnpack) {
     $cmd = Get-Command fnpack -ErrorAction SilentlyContinue
-    if ($cmd) { $fnpack = $cmd.Source } else { $fnpack = $null }
+    if ($cmd) { $fnpack = $cmd.Source }
 }
 if (-not $fnpack) {
     Write-Host "未找到 fnpack 命令。" -ForegroundColor Yellow
     Write-Host "  1) 下载 fnpack Windows 版: https://developer.fnnas.com/docs/cli/fnpack/" -ForegroundColor Yellow
-    Write-Host "  2) 将 fnpack.exe 放到本目录，或加入 PATH 后重试" -ForegroundColor Yellow
+    Write-Host "  2) 将 fnpack.exe 放到本目录或 D:\CODE\KEY\，或加入 PATH 后重试" -ForegroundColor Yellow
     exit 1
 }
+Write-Host "  使用 fnpack: $fnpack" -ForegroundColor Gray
 
 Write-Host "[5/6] 读取 manifest 版本号..." -ForegroundColor Cyan
 $manifestPath = Join-Path $root "manifest"
@@ -98,7 +103,8 @@ Write-Host "版本号: $version" -ForegroundColor Green
 function Build-Package {
     param(
         [string]$Platform,
-        [string]$OutputName
+        [string]$OutputName,
+        [switch]$Sign
     )
     $manifestContent = [System.IO.File]::ReadAllText($manifestPath, $utf8NoBom)
     $swapped = [regex]::Replace($manifestContent, '(?m)^platform=.*$', "platform=$Platform")
@@ -109,7 +115,20 @@ function Build-Package {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
     Write-Host "  打包中: platform=$Platform" -ForegroundColor Gray
-    & $fnpack build
+    if ($Sign) {
+        # 商店通用包：用开发者证书签名，通过 fnOS 应用中心审核
+        $keyFile = "D:\CODE\KEY\developer.key"
+        $certFile = "D:\CODE\KEY\developer.crt"
+        if ((Test-Path $keyFile) -and (Test-Path $certFile)) {
+            Write-Host "  签名: $keyFile / $certFile" -ForegroundColor Gray
+            & $fnpack build --key $keyFile --cert $certFile
+        } else {
+            Write-Host "  警告：签名文件不存在，降级为不签名打包" -ForegroundColor Yellow
+            & $fnpack build
+        }
+    } else {
+        & $fnpack build
+    }
     $exitCode = $LASTEXITCODE
 
     if ($exitCode -ne 0) { throw "fnpack build ($Platform) 失败 (exit=$exitCode)" }
@@ -138,9 +157,9 @@ try {
     Write-Host "`n  === 2/3 arm 分发包 ===" -ForegroundColor Cyan
     Build-Package -Platform "arm" -OutputName "fnmonitor-$version-arm.fpk"
 
-    # 3) 商店通用包（platform=all）
-    Write-Host "`n  === 3/3 商店通用包 (appstore) ===" -ForegroundColor Cyan
-    Build-Package -Platform "all" -OutputName "fnmonitor.appstore.fpk"
+    # 3) 商店通用包（platform=all，带开发者签名，用于应用中心审核）
+    Write-Host "`n  === 3/3 商店通用包 (appstore, signed) ===" -ForegroundColor Cyan
+    Build-Package -Platform "all" -OutputName "fnmonitor.appstore.fpk" -Sign
 
 } finally {
     # 无论成功与否，恢复源 manifest

@@ -1,5 +1,5 @@
 appname=fnmonitor.appstore
-version=2.42.32
+version=2.42.33
 display_name=fnMonitor
 desc="""<b>fnOS 系统监控面板</b>：实时监控 CPU、内存、磁盘、网络、温度、功耗与 GPU，Docker 容器资源占用，端口占用与内置应用统计，支持历史趋势记录与数据持久化。<br><br>🏠 总览仪表盘（系统资源 + 硬盘 + 趋势合并一页）| 🐳 Docker · 端口 | 🖥 虚拟机 | ⚙️ 设置"""
 platform=x86
@@ -15,4 +15,4 @@ desktop_uidir=ui
 desktop_applaunchname=fnmonitor.appstore.Application
 micro_app=true
 disable_authorization_path=false
-changelog=修复虚拟机面板「failed to connect to the hypervisor / Cannot create user runtime directory '/home/fnmonitor/.cache/libvirt': Permission denied」：virsh 此前默认走 qemu:///session 连接，libvirt 会要求在用户 home 下创建 ~/.cache/libvirt 运行时目录，非 root 应用 home 不可写导致连不上 hypervisor。现统一改用 qemu:///system 连接（应用已在 libvirt 用户组，socket 访问权限就绪），绕开 session 运行时目录创建。同时修复 fnOS 应用中心入口「初始化口令后始终被拦在登录页」的问题：网关回退为 TCP 回源时请求曾被误判为独立访问，现统一以 X-Trim-* 请求头判定网关身份。
+changelog=① 修复去 root 后 CPU RAPL 功耗读不到（energy_uj 默认 0400 权限）：install/upgrade 回调自动写入 udev 规则并 chmod，手动安装场景在功耗面板显示单行 SSH 修复命令；运行期仍以非 root 只读。② 风扇标签名修复（Issue #56）：sensors 解析优先用传感器标签名，同一芯片多风扇可区分；hwmon 直读兜底同步补读 fanN_label。③ 商店版隐藏「软件更新」分组（内置更新已禁用）。④ 移除 UI 中所有「以 root 权限运行」旧文案，与非 root 运行身份一致。

@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.32/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.33/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,23 @@
             "is_docker": false,
             "service_port": "",
             "releases": {
+                "2.42.33": {
+                    "changelog": "v2.42.33 修复去 root 后 CPU RAPL 功耗读不到 + 风扇标签名显示<br>① RAPL 功耗恢复：商店版降权到 fnmonitor 包用户后，energy_uj 默认权限被内核收成 0400，非 root 一读即 Permission denied，功耗面板 CPU 四项全显示「—」。install/upgrade 回调自动写入 udev 规则并 chmod；手动安装场景在功耗面板显示单行 SSH 修复命令，运行期仍以非 root 只读<br>② 风扇标签名（Issue #56）：sensors 解析优先用传感器标签名，同一芯片多风扇可区分；hwmon 直读兜底同步补读 fanN_label<br>③ 商店版隐藏「软件更新」分组（内置更新已禁用）<br>④ 移除 UI 中所有「以 root 权限运行」旧文案，与非 root 运行身份一致",
+                    "updated_at": "2026-12-16T11:30:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.33/fnmonitor-2.42.33-x86.fpk",
+                            "sha256": "1382afe91bdc096c098137bbf10bd985ae0bfcb5a53969a69c3fda9bd09d5472",
+                            "size": 761857
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.33/fnmonitor-2.42.33-arm.fpk",
+                            "sha256": "0a350e82ea906e87f62797b9551cb380dfe56aea4c6e4455223724543e284787",
+                            "size": 761826
+                        }
+                    }
+                },
                 "2.42.32": {
                     "changelog": "v2.42.32 飞牛应用中心上架版：去 root 化 + 强制鉴权 + 统一网关适配<br>① 去 root 化：run_as=package，特权操作全部移至 install/upgrade 回调以 root 一次性执行，运行期降权到 fnmonitor 包用户<br>② 强制鉴权：所有 API 无例外鉴权，未设口令也返回 401；网关身份判定改为 X-Trim-* 请求头优先<br>③ 统一网关适配：ui/config 新增 control 字段，fnOS 自动物化网关路由<br>④ 回调脚本重构：_common.sh + _priv_init.sh 公共脚本抽取<br>⑤ virsh 修复：统一使用 qemu:///system 连接<br>⑥ 内置自动更新已禁用：飞牛系统签名校验限制下，所有更新走应用中心或手动安装",
                     "updated_at": "2026-12-15T16:30:00+08:00",

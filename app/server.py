@@ -1846,7 +1846,11 @@ def get_rapl_power():
 
     e1 = sample()
     if not e1:
-        return {"ok": False}
+        # 区分两种"不可用"：
+        #   - intel-rapl:0 目录都不存在 → 机型/内核不支持 RAPL，静默回退估算；
+        #   - 目录存在但 energy_uj 一个都读不到 → 权限被拒（去 root 后 0400），
+        #     前端据此显示「权限未就绪 + SSH 修复命令」提示，而非笼统的「—」。
+        return {"ok": False, "permission_issue": True}
     t0 = time.monotonic()
     time.sleep(1.0)
     e2 = sample()
@@ -3173,8 +3177,12 @@ def collect_sensors(idr=None):
                     fan_num = re.sub(r"\D", "", fk)
                     break
             if fan_rpm is not None:
+                # issue #56：优先用传感器标签（key）作风扇显示名，区分同一芯片下的多个风扇
+                # （如 hp-wmi-sensors 的 "CPU Fan Speed" / "Power Supply Fan Speed"）；
+                # key 为裸 fanN（无标签）时回退 chip 名，保持旧版行为。
+                fan_name = key if (key and not re.match(r"^fan\d+$", str(key))) else chip
                 # chip/num 为内部去重字段（与 sysfs hwmon 通道对齐），输出前会剔除
-                data["fans"].append({"name": chip, "rpm": int(fan_rpm),
+                data["fans"].append({"name": fan_name, "rpm": int(fan_rpm),
                                      "chip": chip_prefix.lower(), "num": fan_num})
             # 电压（sensors 中 inN_input 单位为 mV）
             volt = None
@@ -3373,9 +3381,12 @@ def _hwmon_fans():
         for f in fan_inputs:
             num = re.sub(r"\D", "", f)
             rpm = read_int_file(_hwmon_resolve(hpath, dpath, f))
+            # issue #56：优先读 fanN_label（如 "CPU Fan Speed"），无标签时回退「芯片名 风扇 N」
+            label = read_text(_hwmon_resolve(hpath, dpath, "fan%s_label" % num)).strip()
+            fan_name = label or (hname + " 风扇 " + num)
             fans.append({
                 "chip": hname, "num": num,
-                "name": hname + " 风扇 " + num, "rpm": rpm,
+                "name": fan_name, "rpm": rpm,
             })
     return fans
 
@@ -12564,7 +12575,9 @@ class Collector(threading.Thread):
                                                 "dram": None, "base": None,
                                                 "disks_w": disks_w, "disks_active": disks_active,
                                                 "gpus_w": gpus_w, "extra_w": extra_w,
-                                                "extras_detail": extras_detail}
+                                                "extras_detail": extras_detail,
+                                                # RAPL 权限被拒（去 root 后 energy_uj 0400）：前端据此显示 SSH 修复提示
+                                                "rapl_permission_issue": bool(rp.get("permission_issue"))}
                         except Exception:
                             self._last_power = {"ok": False, "source": "unknown"}
                 self._last_power_ts = now
@@ -15528,6 +15541,8 @@ class MonitorApp:
         c["version"] = VERSION
         c["arch"] = self.updater.detect_arch()
         c["update_status"] = self.updater.status()
+        # 应用中心商店版：内置更新已禁用（UPDATE_DISABLED=True），前端据此隐藏「软件更新」分组
+        c["update_disabled"] = bool(UPDATE_DISABLED)
         c["listen_port"] = self.port
         # 鉴权状态（绝不回传口令或哈希，前端只关心开关与是否已设口令）
         c["auth_enabled"] = 1 if str(self.config.get("auth_enabled") or "0") in ("1", "true", "on") else 0

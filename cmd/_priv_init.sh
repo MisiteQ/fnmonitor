@@ -68,6 +68,32 @@ if command -v setfacl >/dev/null 2>&1; then
     #     也容易在官方审核中被质疑越权读取第三方应用数据。
 fi
 
+# 4c) Intel/AMD RAPL 功耗传感器（powercap 子系统）
+#     fnOS 内核把 /sys/class/powercap/intel-rapl:*/energy_uj 默认权限收成 0400 root:root，
+#     非 root 包用户（fnmonitor）一读即 Permission denied → 功耗面板 CPU RAPL 全显示「—」。
+#     修复分两层：
+#       (1) 写 udev 规则，让系统每次挂载/热插拔 powercap 时自动设为 a+r，扛机器重启；
+#       (2) 立即对当前已挂载的 sysfs chmod 一次，本次安装/升级后即刻生效，无需重启。
+#     注意：sysfs 不支持 setfacl（Operation not supported），只能 chmod；且仅读 energy_uj，不写。
+RAPL_RULE="/etc/udev/rules.d/99-fnmonitor-rapl.rules"
+if [ -d /sys/class/powercap ]; then
+    # (1) udev 规则（幂等：内容相同则不重复写）。
+    #     注意：SUBSYSTEM==powercap 匹配到的是 powercap 设备节点，energy_uj 是它的属性文件，
+    #     不能用 ATTR{energy_uj} 匹配；业界通用做法是 RUN+= 配合 /sys%p/energy_uj 直接 chmod。
+    #     参考 CodeCarbon / energy-bench 的成熟写法。
+    cat > "${RAPL_RULE}" <<'UDEV'
+# fnmonitor: allow non-root package user to read Intel/AMD RAPL energy counters (read-only)
+SUBSYSTEM=="powercap", ACTION=="add", TEST=="/sys%p/energy_uj", RUN+="/bin/chmod 0444 /sys%p/energy_uj"
+UDEV
+    # 让 udev 重载并立即应用到现有 powercap 设备（失败静默，不阻塞安装）
+    command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules 2>/dev/null || true
+    command -v udevadm >/dev/null 2>&1 && udevadm trigger --subsystem-match=powercap 2>/dev/null || true
+    # (2) 兜底：直接对当前 sysfs 节点 chmod（udev trigger 万一没覆盖到也能即刻生效）
+    for f in /sys/class/powercap/intel-rapl:*/*/energy_uj /sys/class/powercap/intel-rapl:*/energy_uj; do
+        [ -f "$f" ] && chmod a+r "$f" 2>/dev/null || true
+    done
+fi
+
 # 5) 应用数据目录所有权交给 fnmonitor，保证 server.py 可写
 chown -R "${APP_USER}:${APP_USER}" "${TRIM_PKGVAR}" 2>/dev/null || true
 

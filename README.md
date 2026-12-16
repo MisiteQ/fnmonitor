@@ -3,14 +3,14 @@
 # fnMonitor
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.42.32-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.42.33-blue">
   <img alt="fnOS" src="https://img.shields.io/badge/fnOS-x86%20%7C%20arm64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-orange">
 </p>
 
 飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（企业微信 / 钉钉 / 飞书 / Bark / PushPlus / 企业微信应用 / Webhook 共 7 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
 
-- 当前版本：**v2.42.32**
+- 当前版本：**v2.42.33**
 - 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）、**[prcyu](https://github.com/prcyu)**（FN EVO 4 / IT8613E 风扇与电压寄存器直读）
 - 适用平台：fnOS **x86 + arm64**（最低系统版本 1.2.0）
 - 默认端口：**8777**（可改）
@@ -65,7 +65,7 @@
 
 ### 方式二：手动安装 FPK
 
-1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.32-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.32-arm.fpk`（飞牛 ARM 机型）
+1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.33-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.33-arm.fpk`（飞牛 ARM 机型）
 2. 飞牛 OS → **应用中心** → 左下角 **手动安装** → 选择 fpk 文件
 3. 安装后从桌面打开 **fnMonitor**，或直接访问 `http://<NAS_IP>:8777`
 
@@ -167,6 +167,7 @@ fnmonitor 不直接接管 USB，而是只读 fnOS「UPS 电源管理」已经启
 
 | 版本      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v2.42.33 | **🔋 修复去 root 后 CPU RAPL 功耗读不到 + 🌀 风扇标签名显示（Issue #56）**<br><br>① **RAPL 功耗恢复**：商店版降权到 `fnmonitor` 包用户后，fnOS 内核把 `/sys/class/powercap/intel-rapl:*/energy_uj` 默认权限收成 `0400 root:root`，非 root 一读即 Permission denied，功耗面板 CPU 封装/核心/非核心/内存四项全显示「—」。在 install/upgrade 回调新增 udev 规则（`99-fnmonitor-rapl.rules`）+ 立即 `chmod a+r` 当前 sysfs 节点，运行期仍以非 root 只读，不违反去 root 要求<br>② **风扇标签名（Issue #56）**：`sensors -j` 解析时风扇显示名错用芯片名，导致同一芯片多个风扇（如 HP 800 G3 的 `CPU Fan Speed` / `Power Supply Fan Speed`）全部显示成 `hp_wmi_sensors-virtual-0` 无法区分；现优先用传感器标签名，无标签时回退旧行为<br>③ **hwmon 直读兜底补标签**：`_hwmon_fans()` 同步补读 `fanN_label`，未装 lm-sensors 的精简系统也能显示标签名 |
 | v2.42.32 | **🏪 飞牛应用中心上架版 · 去 root 化 + 强制鉴权 + 统一网关适配**<br><br>① **去 root 化**：`run_as=package`，特权操作（modprobe / setfacl / setcap / psql）全部移至 install/upgrade 回调以 root 一次性执行，运行期降权到 `fnmonitor` 包用户<br>② **强制鉴权**：所有 API 无例外鉴权，未设口令也返回 401，setup_mode 放行设置口令接口；网关身份判定改为 `X-Trim-*` 请求头优先，修复回源误判<br>③ **统一网关适配**：`ui/config` 新增 `control` 字段（accessPerm/fullUrlPerm/portPerm/pathPerm 全 readonly），fnOS 自动物化网关路由，桌面入口正常打开<br>④ **回调脚本重构**：`_common.sh` + `_priv_init.sh` 公共脚本抽取，install/upgrade 共用；影视/相册/音乐库 setfacl 改为诊断提示<br>⑤ **virsh 修复**：统一使用 `qemu:///system` 连接，绕开非 root session 运行时目录创建<br>⑥ **内置自动更新已禁用**：飞牛系统签名校验限制下所有包行为统一，更新走应用中心或手动安装 |
 | v2.42.30 | **🛡 权限诊断提示文案优化 + 安装脚本精简**<br><br>① **setfacl 修复命令改为单行**：分号串联「主库 + WAL/SHM 附属文件 + 父目录遍历」，用户在 SSH 一次粘贴一次回车即可执行；此前多行命令被部分 SSH 客户端吞掉，复制后第 2、3 条静默丢失（实测踩坑）<br>② **重启指引明确**：改为「fnOS 桌面 → 应用中心 → fnMonitor → 停止 → 启动」，不再写不存在的 `systemctl restart fnmonitor`（fnmonitor 走 fnOS 自己的进程管理，不是 systemd 托管）<br>③ **安装脚本不再自动 setfacl 影视/相册/音乐库**：trim.media / trim.photos / trim.music 是其他应用的私有数据库，fnmonitor 以包用户运行时读不到属正常现象，权限由用户在 SSH 显式授予、透明可控；自动修复既可能因安装时序（先装 fnmonitor 后装影视库）失效，也容易在官方审核中被质疑越权读取第三方数据 |
 | v2.42.29 | **🌐 排除同网段（内网）流量开关（Issue #41）+ 📦 通用单包**（感谢 [@junyi5d](https://github.com/junyi5d) 反馈）<br><br>① **新增「排除同网段（内网）流量」独立开关**：在「排除 Docker 网桥流量」之外，通过 conntrack 旁路统计「本机 ↔ 本网段互访」字节（NAS ↔ 路由器 / 笔记本 / Jellyfin 客户端等），从今日 / 本月 / 开机累计中扣掉，让流量数字更接近真实外网用量<br>② **多网卡自适应**：自动识别物理网卡实际子网掩码（/24 /22 /16 均可），跳过 Docker / VPN / 虚拟网卡网段，只认 RFC1918 私网（10/8、172.16/12、192.168/16），公网直连不误扣<br>③ **零依赖降级**：首次开启自动 `modprobe nf_conntrack` 并开启 `nf_conntrack_acct` 字节计数；内核不支持时开关自动失效、老行为不变<br>④ **📦 安装包改为通用单包**：`platform=all`，x86 与 arm64 通装，不再区分 `-x86.fpk` / `-arm.fpk` 两个产物（fnmonitor 是纯 Python 无原生二进制，合并零成本） |

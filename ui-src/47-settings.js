@@ -390,6 +390,7 @@ const SET_SCHEMA = [
     custom: renderBlocks },
   { id: 'auth', title: '登录口令', icon: 'lock', desc: '开启后，访问飞牛监控需要先输入口令。', custom: renderAuth },
   { id: 'pushHistory', title: '日志·数据', icon: 'history', desc: '每条推送日志自动落库，可按成功/失败筛选、分页浏览、一键清空；数据保存目录与历史 / 流量 / 功耗 CSV、健康报告导出也在这里。', custom: renderHistoryData },
+  // 应用中心商店版：后端 UPDATE_DISABLED=True 时下发 update_disabled，渲染端跳过此分组
   { id: 'update', title: '软件更新', icon: 'download', custom: renderUpdate },
   { id: 'about', title: '关于', icon: 'info', custom: renderAbout },
 ];
@@ -491,7 +492,7 @@ function renderThresholds(card) {
 }
 
 function renderAuth(card) {
-  card.innerHTML = `<div class="note warn auth-note">${ic('shield')}<span>飞牛监控以 root 权限运行，并能启动 / 停止 Docker 容器。即使只在局域网使用，也建议开启登录口令；通过域名或外网访问时必须开启。</span></div>
+  card.innerHTML = `<div class="note warn auth-note">${ic('shield')}<span>飞牛监控可启动 / 停止 Docker 容器，并读取系统日志、硬件状态与存储信息。即使只在局域网使用，也建议开启登录口令；通过域名或外网访问时必须开启。</span></div>
     <div class="set-row inline"><div><div class="lbl">启用登录口令</div><div class="hint" data-ref="h1"></div></div><div class="ctl"><button class="switch" type="button" role="switch" aria-checked="false" data-ref="sw" aria-label="启用登录口令"></button></div></div>
     <div class="set-row block"><div><div class="lbl" data-ref="pwL">设置口令</div><div class="hint" data-ref="pwH"></div></div><div class="ctl pw-ctl"><div class="pw-fields"><input class="textfield" type="password" placeholder="当前口令" data-ref="old" autocomplete="current-password" aria-label="当前口令"><input class="textfield" type="password" placeholder="新口令（至少 6 位）" data-ref="pw" autocomplete="new-password" aria-label="新口令"></div><div class="pw-foot"><span class="pw-meter" data-ref="meter"><i></i><i></i><i></i><i></i></span><button class="btn primary" type="button" data-ref="pwBtn" disabled>保存口令</button></div></div></div>
     <div class="set-row inline" data-k="auth_session_days"><div><div class="lbl">会话有效期</div><div class="hint">登录后多少天内免输口令（1–365 天）</div></div><div class="ctl" data-ref="days"></div></div>
@@ -1709,6 +1710,8 @@ function buildSettings() {
   const nav = $('#setNav'), main = $('#setMain');
   SET_SCHEMA.forEach(g => {
     try {
+    // 应用中心商店版：内置更新已禁用时，不渲染「软件更新」分组（后端下发 update_disabled）
+    if (g.id === 'update' && (S.cfg && S.cfg.update_disabled)) return;
     nav.insertAdjacentHTML('beforeend', `<a href="#/settings" data-g="${g.id}">${ic(g.icon)}${g.title}</a>`);
     const grp = mount(`<section class="set-group" id="set-${g.id}"><h3>${g.title}</h3><p>${g.desc || ''}</p><div class="card set-card"></div></section>`);
     const card = grp.querySelector('.set-card');

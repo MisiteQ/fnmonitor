@@ -120,7 +120,7 @@ const SHEETS = {
         setHTML(x.procs, procRows(((S.procs || {}).processes || []).slice().sort((a, c) => c.rss - a.rss).slice(0, 6), 'rss'));
         setHTML(x.swap, +m.swap_total > 0 ? kvHTML([['已用', `${gb(m.swap_used)} GB（${F.d1(m.swap_percent)}%）`], ['总量', gb(m.swap_total) + ' GB']]) : kvHTML([['状态', '未启用交换分区']]));
         const it = memItems(o);
-        setHTML(x.slots, it.length ? kvHTML(it.map(i => [esc(i.locator || '插槽'), i.present ? esc([i.manufacturer, i.size, [i.type, i.speed].filter(Boolean).join('-'), i.part].filter(Boolean).join(' · ')) : '<span class="faint">空</span>'])) : `<div class="card pad">${emptyHTML('未读取到内存插槽信息', '需要 root 权限运行 dmidecode')}</div>`);
+        setHTML(x.slots, it.length ? kvHTML(it.map(i => [esc(i.locator || '插槽'), i.present ? esc([i.manufacturer, i.size, [i.type, i.speed].filter(Boolean).join('-'), i.part].filter(Boolean).join(' · ')) : '<span class="faint">空</span>'])) : `<div class="card pad">${emptyHTML('未读取到内存插槽信息', '该机型 / 系统未暴露 SMBIOS 内存信息')}</div>`);
       };
     },
   },
@@ -343,7 +343,15 @@ const SHEETS = {
             }
           }
         }
-        setHTML(x.parts, has ? kvHTML(partRows) : '');
+        // RAPL 权限被拒（去 root 后 energy_uj 0400）：显示 SSH 修复命令提示
+        // （与影视/相册库 setfacl 诊断提示同一模式：用户在 SSH 手动执行，显式授权）
+        // 单独渲染到 parts 容器顶部，不进 kvHTML 网格（避免被 dt/dd 布局压缩）
+        const raplWarn = p.rapl_permission_issue ? (() => {
+          // 单行命令（不用 heredoc）：用户从网页复制时换行可能被吞，单行粘贴一次即可跑通
+          const fixCmd = "sudo sh -c 'echo \"SUBSYSTEM==\\\"powercap\\\", ACTION==\\\"add\\\", TEST==\\\"/sys%p/energy_uj\\\", RUN+=\\\"/bin/chmod 0444 /sys%p/energy_uj\\\"\" > /etc/udev/rules.d/99-fnmonitor-rapl.rules; udevadm control --reload-rules; udevadm trigger --subsystem-match=powercap; chmod a+r /sys/class/powercap/intel-rapl:*/*/energy_uj /sys/class/powercap/intel-rapl:*/energy_uj'";
+          return `<div class="note warn" style="margin-bottom:10px">⚠️ <b>CPU 功耗传感器权限未就绪</b><br><span class="faint">应用以非 root 运行，无法读取 RAPL 功耗（energy_uj 为 0400）。请在 SSH 执行以下命令后重启应用：</span><br><code style="display:block;margin-top:6px;padding:8px;background:var(--card-2);border-radius:6px;font-size:12px;word-break:break-all">${esc(fixCmd)}</code></div>`;
+        })() : '';
+        setHTML(x.parts, raplWarn + (has ? kvHTML(partRows) : ''));
         const en = ps.energy || {}, co = ps.cost || {}, ep = ps.estimation_params;
         const ppOn = !!(S.cfg && Array.isArray(S.cfg.power_price_periods) && S.cfg.power_price_periods.length);
         const rateTxt = ok(co.rate_yuan_per_kwh) ? (+co.rate_yuan_per_kwh).toFixed(3) : '';
