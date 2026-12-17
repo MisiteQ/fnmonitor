@@ -3166,7 +3166,7 @@ body.innerHTML = `<div class="energy">
 </div>
 </div>
 <div class="card chart-card" style="margin-top:16px">
-<div class="chart-head"><div class="chart-title" data-ref="barT">每日用电</div><div class="chart-legend"><span><span class="lk"><i class="kb0" style="--k:var(--e-teal)"></i><span data-ref="barL">每日 kWh · 按功率历史积分</span></span></span></div></div>
+<div class="chart-head"><div class="chart-title" data-ref="barT">每日用电</div><div class="chart-legend"><span><span class="lk"><i class="kb0" style="--k:var(--e-teal)"></i><span data-ref="barL">每日 kWh · 按功率历史</span></span></span></div></div>
 <div data-ref="bars"></div><div class="chart-empty-s" data-ref="barE" hidden></div>
 </div>`;
 m.x = collect(body);
@@ -3184,11 +3184,11 @@ const j = await Daily.get(), r = j && dailyFromApi(j, d => ok(d.kwh) ? { kwh: +d
 setText(m.x.barE, '暂无功率数据：采集满一段时间后这里会显示每天的用电量');
 if (j) {
 if (!r) return show([], [], () => '', '每日 kWh');
-return show(r.days, r.rows, n => `近 ${n} 天用电`, '每日 kWh · 功率历史积分', i => { const d = r.list[i]; if (!d) return ''; const part = ok(d.power_h) && d.power_h < 23.5 ? ` · 数据 ${F.d1(d.power_h)} 小时` : ''; return (ok(d.cost) ? ' · ' + F.yuan(d.cost) : '') + part; });
+return show(r.days, r.rows, n => `近 ${n} 天用电`, '每日 kWh · 功率历史', i => { const d = r.list[i]; if (!d) return ''; const part = ok(d.power_h) && d.power_h < 23.5 ? ` · 数据 ${F.d1(d.power_h)} 小时` : ''; return (ok(d.cost) ? ' · ' + F.yuan(d.cost) : '') + part; });
 }
 const d = await Hist.get('power', 'all', 600000).catch(() => null), pts = (d && d.points) || [];
 const map = { kwh: dailyIntegral(pts, 1 / 3.6e6) }, { days, rows } = dailyRows(map, ['kwh'], pts.length ? pts[0][0] : 0);
-show(pts.length > 1 ? days : [], pts.length > 1 ? rows : [], n => `近 ${n} 天用电`, '每日 kWh · 按功率历史积分');
+show(pts.length > 1 ? days : [], pts.length > 1 ? rows : [], n => `近 ${n} 天用电`, '每日 kWh · 按功率历史');
 };
 },
 update(o, m) {
@@ -3345,7 +3345,7 @@ setText(m.x.barE, '暂无流量数据：采集满一段时间后这里会显示�
 if (j) return r ? show(r.days, r.rows, `近 ${r.days.length} 天流量 · ${j.exclude_bridge ? '物理网口' : '全部网口（含 Docker 网桥）'}，按网口计数器`) : show([], [], '');
 const d = await Hist.get('net', 'all', 600000).catch(() => null), rx = (d && d.rx) || [], tx = (d && d.tx) || [];
 const map = { rx: dailyIntegral(rx, 1), tx: dailyIntegral(tx, 1) }, { days, rows } = dailyRows(map, ['rx', 'tx'], rx.length ? rx[0][0] : 0);
-show(rx.length > 1 ? days : [], rx.length > 1 ? rows : [], `近 ${days.length} 天流量 · 物理网口，按速率历史积分`);
+show(rx.length > 1 ? days : [], rx.length > 1 ? rows : [], `近 ${days.length} 天流量 · 物理网口，按速率历史`);
 };
 },
 update(o, m) {

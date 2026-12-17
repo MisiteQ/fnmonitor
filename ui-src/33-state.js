@@ -334,7 +334,7 @@ function mergeLive(hist, live) {
   (live || []).forEach(p => { if (p[0] > lastT + 1) out.push(p); });
   return out;
 }
-/** 速率（或功率）历史按自然日积分：Σ v × dt，dt 上限为 3 倍中位采样间隔（跳过停机断档） */
+/** 速率（或功率）历史按自然日按时间累加：Σ v × dt，dt 上限为 3 倍中位采样间隔（跳过停机断档） */
 function dailyIntegral(pts, scale) {
   const days = {}; if (!pts || pts.length < 2) return days;
   const cap = medianDt(pts) * 3;

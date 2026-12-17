@@ -6819,7 +6819,7 @@ def _fmt_uptime(sec):
 
 
 def _report_power_stats(db, app_config):
-    """定时报告用的今日/本月能耗与电费：直接对功率历史积分（与功耗统计的 history 兜底口径一致）。"""
+    """定时报告用的今日/本月能耗与电费：直接对功率历史按时间累加（与功耗统计的 history 兜底口径一致）。"""
     if db is None:
         return {}
     try:
@@ -11668,7 +11668,7 @@ class History:
         return val
 
     def energy_cost(self, seconds, periods=None, base_rate=0.6, default_dt=60):
-        """区间能耗与电费：功率按采样间隔积分，电费按每个采样所在时刻的分时电价累加。
+        """区间能耗与电费：功率按采样间隔按时间累加，电费按每个采样所在时刻的分时电价累加。
         返回 (kWh, 元)。分时时段为空时等价于 kWh × 基础电价。"""
         key = ("ekwh", int((time.time() - seconds) / 60))
         if self._asleep():
@@ -11928,7 +11928,7 @@ class History:
     # meta.daily_archived_until = W 表示 ts < W 的 metrics 行都已累加进 daily_summary。
     # 每次只汇总 [W, target) 并在同一事务内推进 W：重复调用 / 进程重启 / 反复 cleanup
     # 都不会重复累加。daily_summary 每天每指标一行（PRIMARY KEY(day, metric)）：
-    #   kwh      功率 W 对时间积分（相邻采样间隔；超过 3 倍采样间隔视为停机断档，按一个间隔计）
+    #   kwh      功率 W 对时间按采样间隔累加（相邻采样间隔；超过 3 倍采样间隔视为停机断档，按一个间隔计）
     #   power_s  有功率数据覆盖的秒数（判断「不完整的一天」、求平均功率）
     #   rx_phys / tx_phys  物理网口（非 lo、非虚拟前缀）累计字节计数器的增量
     #   rx_virt / tx_virt  虚拟网口（docker/veth/br-…）增量；接口按 traffic_exclude_bridge 决定是否计入
@@ -11993,7 +11993,7 @@ class History:
                 for r in chunk:
                     yield r
 
-        # 功率 → kWh：与 2.18.0 月度 kWh 修复同口径（按采样间隔积分，不受行数上限截断），
+        # 功率 → kWh：与 2.18.0 月度 kWh 修复同口径（按采样间隔按时间累加，不受行数上限截断），
         # 每个采样代表它之前的一个间隔；断档（> 3 倍间隔）只按一个典型间隔计
         pr = prev_row("power")
         pts = list(rows("power"))
@@ -16021,10 +16021,7 @@ class MonitorApp:
         if "open_mode" in data:
             m = str(data["open_mode"]).lower()
             if m in ("iframe", "url"):
-                # 商店版（APPSTORE_MODE）不监听 TCP，url 模式会让桌面图标打不开
-                # 强制保持 iframe，避免用户切换后变砖
-                if APPSTORE_MODE and m == "url":
-                    m = "iframe"
+                # 商店版 url 模式桌面图标指向统一网关路径（不带端口），可在浏览器新标签打开
                 updates["open_mode"] = m
         if "auth_session_days" in data:
             try:
@@ -16298,7 +16295,7 @@ class MonitorApp:
         power = snap.get("power", {"ok": False})
         source = power.get("source", "unknown")
         power_w = power.get("total", 0) if power.get("ok") else 0
-        # kWh 计算：从 power 历史积分
+        # kWh 计算：从 power 历史按时间累加
         hist_interval = int(self.config.get("history_interval", 60))
         import datetime
         _now = datetime.datetime.now()
@@ -16307,7 +16304,7 @@ class MonitorApp:
         today_sec = now - today_start
         month_sec = now - month_start
         # 优先用每日汇总（与「近 30 天用电」柱同源；本月合计不受 retention_days 截断），
-        # 汇总不可用时回退为直接对保留期内的功率历史积分
+        # 汇总不可用时回退为直接对保留期内的功率历史按时间累加
         rate = float(self.config.get("power_rate_yuan", 0.6))
         periods = sanitize_price_periods(self.config.get("power_price_periods"))
         dm = self._daily_today_month()
@@ -16377,7 +16374,7 @@ class MonitorApp:
 
         days 列表按日期升序、每天一项；某项没有任何数据时该字段为 null（不是 0），
         has_data=false 表示当天完全没有采样（未运行 / 早于安装）。
-        kwh 为功率历史积分（RAPL 实测或模型估算，与能耗面板同源）；power_h 为当天有功率数据
+        kwh 为功率历史按时间累加（RAPL 实测或模型估算，与能耗面板同源）；power_h 为当天有功率数据
         覆盖的小时数，< 24 表示当天数据不完整。rx/tx 口径与流量统计一致：排除 lo，
         traffic_exclude_bridge 开启时排除 docker/veth 等虚拟网口。"""
         try:
@@ -17314,6 +17311,27 @@ def sync_launcher_db(mode=None, port=None):
                  "UPDATE app_service SET %s WHERE service_name = %s;"
                  % (", ".join(need), lit(launch)))
             changed.append("app_service." + "、".join(n.split("=")[0].strip() for n in need))
+        # 商店版：清掉 trim_sac.entry.url JSON 里残留的 port 字段，避免桌面在「独立网页」
+        # 模式下按旧 port 拼出 http://IP:<port>/ 变砖。网关模式下桌面应走
+        # http://${host}/app/fnmonitor/，不带端口。
+        if APPSTORE_MODE:
+            cur = psql("trim_sac",
+                       "SELECT COALESCE((SELECT url FROM entry WHERE service_name = %s), '');"
+                       % lit(launch))
+            try:
+                eurl = json.loads(cur) if cur else {}
+            except Exception:
+                eurl = {}
+            if isinstance(eurl, dict) and eurl.get("port"):
+                new_eurl = json.dumps(
+                    {"protocol": eurl.get("protocol") or "",
+                     "port": "",
+                     "path": eurl.get("path") or "/"},
+                    separators=(",", ":"), ensure_ascii=False)
+                psql("trim_sac",
+                     "UPDATE entry SET url = %s WHERE service_name = %s;"
+                     % (lit(new_eurl), lit(launch)))
+                changed.append("entry.url(清端口)")
     except Exception as e:
         return False, "桌面入口数据库同步失败: %s" % e
     if changed:
@@ -17378,12 +17396,9 @@ def load_config(data_dir):
     if isinstance(user.get("monitor"), dict):
         cfg["monitor"] = user["monitor"]
     # 飞牛桌面打开方式（iframe=飞牛窗口内打开 / url=浏览器新标签页）
-    # 商店版（APPSTORE_MODE）不监听 TCP，url 模式会让桌面图标打不开 → 强制 iframe
+    # 商店版 url 模式桌面图标走统一网关路径（/app/fnmonitor/），浏览器新标签可直接打开
     if str(user.get("open_mode", "")).lower() in ("iframe", "url"):
-        _loaded_mode = str(user["open_mode"]).lower()
-        if APPSTORE_MODE and _loaded_mode == "url":
-            _loaded_mode = "iframe"
-        cfg["open_mode"] = _loaded_mode
+        cfg["open_mode"] = str(user["open_mode"]).lower()
     if "auth_session_days" in user:
         try:
             cfg["auth_session_days"] = max(1, min(365, int(user["auth_session_days"])))

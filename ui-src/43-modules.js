@@ -1,8 +1,8 @@
 /* ---------------------------------------------------------------------
-   06 ENERGY — /api/power（实时）+ /api/power_stats（kWh / 电费）+ 功率历史积分
+   06 ENERGY — /api/power（实时）+ /api/power_stats（kWh / 电费）+ 功率历史按时间累加
    --------------------------------------------------------------------- */
 const DAY_BARS = 30;
-/** 每日柱：以真实历史积分；只显示有数据覆盖的天数（最多 30 天） */
+/** 每日柱：以真实历史按时间累加；只显示有数据覆盖的天数（最多 30 天） */
 function dailyRows(daysMap, keys, firstTs) {
   const firstDay = firstTs ? new Date(firstTs * 1000) : new Date();
   const n = clamp(Math.floor((Date.now() - new Date(firstDay.getFullYear(), firstDay.getMonth(), firstDay.getDate()).getTime()) / 864e5) + 1, 1, DAY_BARS);
@@ -10,7 +10,7 @@ function dailyRows(daysMap, keys, firstTs) {
   return { days: ds, rows: ds.map((d, i) => Object.assign({ dim: i !== ds.length - 1 }, ...keys.map(k => ({ [k]: (daysMap[k][dayKey(d)] || 0) })))) };
 }
 /** /api/daily：后端按本地自然日汇总（不受历史保留天数限制，今天含实时尾段）。
-    旧后端没有该接口时返回 null，各图回退为前端按历史积分 */
+    旧后端没有该接口时返回 null，各图回退为前端按历史累加 */
 const Daily = {
   at: 0, data: null, p: null,
   get(maxAge = 300000) {
@@ -83,7 +83,7 @@ defineModule({
       </div>
     </div>
     <div class="card chart-card" style="margin-top:16px">
-      <div class="chart-head"><div class="chart-title" data-ref="barT">每日用电</div><div class="chart-legend"><span><span class="lk"><i class="kb0" style="--k:var(--e-teal)"></i><span data-ref="barL">每日 kWh · 按功率历史积分</span></span></span></div></div>
+      <div class="chart-head"><div class="chart-title" data-ref="barT">每日用电</div><div class="chart-legend"><span><span class="lk"><i class="kb0" style="--k:var(--e-teal)"></i><span data-ref="barL">每日 kWh · 按功率历史</span></span></span></div></div>
       <div data-ref="bars"></div><div class="chart-empty-s" data-ref="barE" hidden></div>
     </div>`;
     m.x = collect(body);
@@ -102,12 +102,12 @@ defineModule({
       if (j) {
         if (!r) return show([], [], () => '', '每日 kWh');
         // 提示里带上电费与数据覆盖时长（不足一整天的柱子是「部分日」，不是用电少）
-        return show(r.days, r.rows, n => `近 ${n} 天用电`, '每日 kWh · 功率历史积分', i => { const d = r.list[i]; if (!d) return ''; const part = ok(d.power_h) && d.power_h < 23.5 ? ` · 数据 ${F.d1(d.power_h)} 小时` : ''; return (ok(d.cost) ? ' · ' + F.yuan(d.cost) : '') + part; });
+        return show(r.days, r.rows, n => `近 ${n} 天用电`, '每日 kWh · 功率历史', i => { const d = r.list[i]; if (!d) return ''; const part = ok(d.power_h) && d.power_h < 23.5 ? ` · 数据 ${F.d1(d.power_h)} 小时` : ''; return (ok(d.cost) ? ' · ' + F.yuan(d.cost) : '') + part; });
       }
-      // 旧后端：前端按功率历史积分（只覆盖历史保留天数）
+      // 旧后端：前端按功率历史累加（只覆盖历史保留天数）
       const d = await Hist.get('power', 'all', 600000).catch(() => null), pts = (d && d.points) || [];
       const map = { kwh: dailyIntegral(pts, 1 / 3.6e6) }, { days, rows } = dailyRows(map, ['kwh'], pts.length ? pts[0][0] : 0);
-      show(pts.length > 1 ? days : [], pts.length > 1 ? rows : [], n => `近 ${n} 天用电`, '每日 kWh · 按功率历史积分');
+      show(pts.length > 1 ? days : [], pts.length > 1 ? rows : [], n => `近 ${n} 天用电`, '每日 kWh · 按功率历史');
     };
   },
   update(o, m) {
@@ -270,10 +270,10 @@ defineModule({
       const j = await Daily.get(), r = j && dailyFromApi(j, d => ok(d.rx) ? { rx: +d.rx, tx: +d.tx || 0 } : null);
       setText(m.x.barE, '暂无流量数据：采集满一段时间后这里会显示每天的上下行流量');
       if (j) return r ? show(r.days, r.rows, `近 ${r.days.length} 天流量 · ${j.exclude_bridge ? '物理网口' : '全部网口（含 Docker 网桥）'}，按网口计数器`) : show([], [], '');
-      // 旧后端：前端按速率历史积分（只覆盖历史保留天数）
+      // 旧后端：前端按速率历史（只覆盖历史保留天数）
       const d = await Hist.get('net', 'all', 600000).catch(() => null), rx = (d && d.rx) || [], tx = (d && d.tx) || [];
       const map = { rx: dailyIntegral(rx, 1), tx: dailyIntegral(tx, 1) }, { days, rows } = dailyRows(map, ['rx', 'tx'], rx.length ? rx[0][0] : 0);
-      show(rx.length > 1 ? days : [], rx.length > 1 ? rows : [], `近 ${days.length} 天流量 · 物理网口，按速率历史积分`);
+      show(rx.length > 1 ? days : [], rx.length > 1 ? rows : [], `近 ${days.length} 天流量 · 物理网口，按速率历史`);
     };
   },
   update(o, m) {
