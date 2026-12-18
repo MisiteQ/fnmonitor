@@ -1120,6 +1120,73 @@ SMART_COUNTER_KEYS = ("reallocated_sectors", "reallocated_events", "pending_sect
                       "uncorrectable", "udma_crc")
 
 
+def _resolve_zfs_plan(data, disks_list):
+    """构建 物理盘名 -> ZFS 池挂载点 的归属映射。
+
+    数据全部来自 lsblk 已有输出（FSTYPE/PARTUUID）与 zfs 挂载点列表，不新增唤醒
+    硬盘的 IO。归属策略：
+    - 系统只有一个 ZFS 池挂载点：所有 zfs_member 盘直接归属该池；
+    - 多池：若机器存在 `zpool` 命令，解析 `zpool status -P` 的 by-partuuid 列表，
+      结合池名(/proc/mounts 的 device) -> 挂载点 映射做精确反查；无 zpool 时不猜
+      归属（返回空映射），只在条目标记 zfs_member=True。
+    返回 {盘名: 池挂载点}。
+    """
+    try:
+        blocks = data.get("blockdevices") or []
+    except Exception:
+        blocks = []
+    # 物理盘是否为 zfs_member，以及其各分区 partuuid -> 物理盘名
+    member_of = {}     # 盘名 -> True
+    partuuid_disk = {}  # partuuid(小写) -> 物理盘名
+    for b in blocks:
+        bname = b.get("name") or ""
+        if not bname:
+            continue
+        kids = b.get("children") or []
+        if any((k.get("fstype") or "") == "zfs_member" for k in kids):
+            member_of[bname] = True
+            for k in kids:
+                pu = (k.get("partuuid") or "").strip().lower()
+                if pu:
+                    partuuid_disk[pu] = bname
+    if not member_of:
+        return {}
+    # 池名(/proc/mounts device, 如 trim_xxx) -> 挂载点(/volN)
+    pool_mount = {}
+    zfs_mps = []
+    for d in disks_list:
+        if d.get("fs") == "zfs":
+            pool_mount[d["device"]] = d["mount"]
+            zfs_mps.append(d["mount"])
+    # 单池：直接归属
+    if len(zfs_mps) == 1:
+        return {n: zfs_mps[0] for n in member_of}
+    # 多池：尝试 zpool 精确反查
+    if len(zfs_mps) > 1:
+        try:
+            out, rc = run_cmd(["zpool", "status", "-P"], timeout=8)
+            if rc == 0 and out:
+                plan = {}
+                cur_pool = None
+                for line in out.splitlines():
+                    s = line.strip()
+                    if s.startswith("pool:"):
+                        cur_pool = s.split(":", 1)[1].strip()
+                        continue
+                    # 成员行形如 /dev/disk/by-partuuid/<uuid>  ONLINE
+                    if "by-partuuid/" in s and cur_pool:
+                        pu = s.split("by-partuuid/", 1)[1].split()[0].lower()
+                        disk = partuuid_disk.get(pu)
+                        mp = pool_mount.get(cur_pool)
+                        if disk and mp:
+                            plan[disk] = mp
+                if plan:
+                    return plan
+        except Exception:
+            pass
+    return {}
+
+
 def collect_disks_detail(prev=None, with_temps=True, with_states=True):
     """按物理硬盘返回详情：名称/品牌/型号/容量/已用/使用率/温度/挂载点/休眠状态。
 
@@ -1145,7 +1212,7 @@ def collect_disks_detail(prev=None, with_temps=True, with_states=True):
             _walk_mounts(ch, acc)
 
     out, rc = run_cmd(
-        ["lsblk", "-b", "-J", "-o", "NAME,MODEL,VENDOR,SIZE,FSTYPE,MOUNTPOINT,RO,TYPE"],
+        ["lsblk", "-b", "-J", "-o", "NAME,MODEL,VENDOR,SIZE,FSTYPE,MOUNTPOINT,RO,TYPE,PARTUUID"],
         timeout=10,
     )
     if rc != 0 or not out.strip():
@@ -1155,9 +1222,15 @@ def collect_disks_detail(prev=None, with_temps=True, with_states=True):
     except Exception:
         return result
     # 挂载点占用统计（现有口径）
+    disks_list = collect_disks()
     mounts = {}
-    for d in collect_disks():
+    for d in disks_list:
         mounts[d["mount"]] = d
+    # ZFS 池成员盘归属：lsblk 已输出 FSTYPE/PARTUUID，纯 sysfs 只读，不唤醒硬盘。
+    # - 单池：直接把所有 zfs_member 盘归属到该池挂载点；
+    # - 多池：尝试 `zpool status -P`（若存在）按 by-partuuid 精确反查；无 zpool 时
+    #   不猜归属（避免误判为空闲盘被拆下），只在条目标记 zfs_member=True。
+    zfs_plan = _resolve_zfs_plan(data, disks_list)
     # 温度（read_temps 内部同样跳过休眠盘并返回缓存温度）
     temp_by = {}
     if with_temps:
@@ -1188,6 +1261,14 @@ def collect_disks_detail(prev=None, with_temps=True, with_states=True):
         percent = round(used / total * 100, 1) if total else 0.0
         state = states.get(name, "unknown")
         old = prev_by.get(name) or {}
+        # ZFS 池成员盘：分区 fstype==zfs_member。容量列保留盘裸容量口径（不把池的
+        # 使用率重复摊到每块成员盘上），仅通过 zfs_member/zfs_mount 两个只读字段
+        # 让前端区分「未挂载」与「ZFS 池成员」。
+        is_zfs_member = any(
+            (k.get("fstype") or "") == "zfs_member"
+            for k in (blk.get("children") or [])
+        )
+        zfs_mp = zfs_plan.get(name)
         entry = {
             "name": name,
             "model": model or old.get("model") or "未知型号",
@@ -1198,6 +1279,8 @@ def collect_disks_detail(prev=None, with_temps=True, with_states=True):
             "percent": percent,
             "temp": temp_by.get(name) if temp_by.get(name) is not None else old.get("temp"),
             "mounts": mount_paths,
+            "zfs_member": is_zfs_member,
+            "zfs_mount": zfs_mp,
             "state": state,
             "standby": state == "standby",
             "health": old.get("health", ""),
@@ -16084,13 +16167,13 @@ class MonitorApp:
         if changed_port:
             note_parts.append("端口修改需在应用中心重启「fnMonitor」后生效")
         if open_mode_changed:
+            # 运行期对系统路径 ui/config 与应用中心数据库的写入，本来就只能在
+            # install/upgrade_callback（root）里一次性完成。手动安装的未签名包回调
+            # 被降权为非 root，运行期写这些系统路径必然 Permission denied、sudo 也要
+            # 密码——这些是预期现象，必须静默（只写 server.log），绝不弹给用户，否则
+            # 小白会误判为「访问不了」。用户实际可直接用 TCP 8777 访问，不受影响。
             note_parts.append("打开方式已切换，刷新飞牛桌面页面（F5）或重新登录后，点击桌面图标将直接按「%s」打开"
                               % ("飞牛窗口" if new_mode == "iframe" else "浏览器新标签页"))
-            if launcher_ok:
-                if launcher_msg:
-                    note_parts.append(launcher_msg)
-            else:
-                note_parts.append("桌面入口同步失败: %s" % launcher_msg)
         return {"ok": True, "config": self._public_config(), "port_changed": changed_port,
                 "open_mode_changed": open_mode_changed, "password_changed": bool(new_hash),
                 "launcher_ok": launcher_ok, "launcher_msg": launcher_msg,

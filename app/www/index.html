@@ -2184,13 +2184,19 @@ const isSleep = d => !!(d && (d.standby || d.state === 'standby'));
 const diskKind = d => /^nvme/.test(d.name) ? 'nvme' : /solid state/i.test(d.rpm || '') ? 'ssd' : /rpm/i.test(d.rpm || '') ? 'hdd' : 'disk';
 const KIND_TXT = { nvme: 'NVMe', ssd: 'SSD', hdd: 'HDD', disk: '硬盘' };
 function volOf(d) {
+if (d && d.zfs_mount) {
+const zm = /^\/vol(\d+)(?:\/|$)/.exec(String(d.zfs_mount));
+if (zm) return +zm[1];
+}
 for (const mp of (d && d.mounts) || []) {
 const m = /^\/vol(\d+)(?:\/|$)/.exec(String(mp));
 if (m) return +m[1];
 }
 return 0;
 }
-const volLabel = d => volOf(d) ? `vol${volOf(d)}` : '未挂载';
+const volLabel = d => d && d.zfs_member
+? (d.zfs_mount ? `ZFS 池成员 · vol${volOf(d)}` : 'ZFS 池成员')
+: (volOf(d) ? `vol${volOf(d)}` : '未挂载');
 const byVol = (a, b) => {
 const va = volOf(a), vb = volOf(b);
 if (va !== vb) return (va || 999) - (vb || 999);
@@ -2685,7 +2691,7 @@ const sl = isSleep(d), sm = smartState(d), has2 = +d.total > 0;
 setCls(p, 'pip', sl ? 'sleep' : ['warn', 'crit'].includes(sm.lv) ? 'warn' : '');
 p.firstChild.style.height = (has2 ? clamp(+d.percent, 0, 100) : 0).toFixed(1) + '%';
 const pc = sl || !has2 ? '' : rampAt(+d.percent, 'cap'); if (p.firstChild.style.background !== pc) p.firstChild.style.background = pc;
-p.title = `${diskSlot(d) != null ? `插槽 ${diskSlot(d)} · ` : ''}${d.name} · ${has2 ? '已用 ' + F.int(d.percent) + '%' : '未挂载 / 无用量数据'}${sl ? ' · 休眠中' : ''}`;
+p.title = `${diskSlot(d) != null ? `插槽 ${diskSlot(d)} · ` : ''}${d.name} · ${has2 ? '已用 ' + F.int(d.percent) + '%' : (d.zfs_member ? 'ZFS 池成员' : '未挂载 / 无用量数据')}${sl ? ' · 休眠中' : ''}`;
 });
 const rx = sumRx(o), tx = sumTx(o), ni = nets(o);
 dnumU(x.rxV, x.rxU, ni.length ? rx : null, F.rate); dnumU(x.txV, x.txU, ni.length ? tx : null, F.rate);
@@ -2781,7 +2787,7 @@ if (el.dataset.st !== bs.lv) el.dataset.st = bs.lv;
 setText(r.t, sl || !ok(d.temp) ? '--' : F.int(d.temp)); inkTo(r.t, sl || !ok(d.temp) ? '' : rampInk(+d.temp, 'dtemp'));
 const hasCap = +d.total > 0;
 el._g.set(hasCap ? +d.percent / 100 : 0, bs.lv === 'crit' ? 'crit' : bs.lv === 'warn' ? 'warn' : (LV.cap(d.percent) || ''), 'cap');
-setText(r.cap, hasCap ? `${F.int(d.percent)}% · ${F.dsizeStr(d.used)} / ${F.dsizeStr(d.total)}` : `${F.dsizeStr(d.size)} · 未挂载`);
+setText(r.cap, hasCap ? `${F.int(d.percent)}% · ${F.dsizeStr(d.used)} / ${F.dsizeStr(d.total)}` : `${F.dsizeStr(d.size)} · ${d.zfs_member ? 'ZFS 池成员' : '未挂载'}`);
 el.title = sl ? `${diskLabel(d)}（${d.name}） 已停转，监控不会唤醒它`
 : `${diskLabel(d)}（${d.name}） · ${bs.text}${bs.detail ? '：' + bs.detail : ''}${S.diskHealth && S.diskHealth.last_ts ? '（巡检于 ' + scanAgo() + '）' : ''}`;
 });
@@ -2791,6 +2797,10 @@ const raid = o.raid || [], rc = o.raidcard || {};
 setHTML(x.raid, raid.length || (rc.type && rc.type !== 'none') ? `<div class="card pad raid-sum tap" data-sheet="storage" role="button" tabindex="0"><div class="label">${ic('server')}阵列<span class="faint" style="margin-left:auto;font-weight:400">${esc(rc.label || '')}</span></div><div class="raid-chips">${raid.map(r => `<span class="pill ${(r.members || []).some(z => /\(F\)/.test(z)) ? 'crit' : 'ok'}"><span class="dot"></span>${esc(r.device)} · ${esc(r.status)}</span>`).join('')}${(rc.controllers || []).map(c => (c.vd || []).map(v => `<span class="pill ${v.badge === 'off' ? 'crit' : v.badge === 'on' ? 'ok' : ''}"><span class="dot"></span>VD${esc(v.vd)} ${esc(v.type || '')} · ${esc(v.state_label || v.state || '--')}</span>`).join('')).join('')}${rc.type && rc.type !== 'none' && !(rc.controllers || []).length ? `<span class="pill">${esc(rc.detail || rc.error || '未读取到阵列卡详情')}</span>` : ''}</div></div>` : '');
 const warnD = dd.filter(d => ['warn', 'crit'].includes(bayState(d).lv)), sleepD = dd.filter(isSleep);
 let dek = !dd.length ? '未检测到物理硬盘。' : `${dd.length} 块硬盘${has ? `，存储池共 <b>${F.dsizeStr(o.disk_size)}</b>，已用 ${F.int(o.disk_total)}%` : ''}。`;
+const zfsD = dd.filter(d => d.zfs_member);
+if (zfsD.length) {
+dek += `<span class="note info" style="margin-top:6px;display:inline-flex;gap:6px;align-items:flex-start">${ic('info')}<span><b>ZFS 池成员盘 ${zfsD.length} 块</b>（${zfsD.map(d => esc(d.name)).join('、')}）正承载池数据，「未挂载」仅表示容量由池统一管理。请勿将其当作空闲盘拆下或格式化，否则会导致 ${zfsD[0].zfs_mount ? '该存储池' : '相关存储池'} 数据损坏。</span></span>`;
+}
 const unknownD = dd.filter(d => bayState(d).lv === 'unknown');
 if (warnD.length) {
 const line = list => {
@@ -3620,7 +3630,7 @@ x.disks.innerHTML = dd.length ? dd.map(d => `<div class="row-i tap-row" data-she
 dd.forEach(d => {
 const q = s => x.disks.querySelector(`[${s}="${CSS.escape(d.name)}"]`), io = ioOf(o, d.name), sl = isSleep(d), sm = smartState(d), hc = +d.total > 0;
 dbar(q('data-b'), hc ? d.percent / 100 : 0, sl ? 'sleep' : LV.cap(d.percent), 'cap');
-const p = q('data-p'); setText(p, hc ? `${F.int(d.percent)}% · ${F.dsizeStr(d.total)}` : `${F.dsizeStr(d.size)} · 未挂载`); inkTo(p, sl || !hc ? '' : rampInk(d.percent, 'cap'));
+const p = q('data-p'); setText(p, hc ? `${F.int(d.percent)}% · ${F.dsizeStr(d.total)}` : `${F.dsizeStr(d.size)} · ${d.zfs_member ? 'ZFS 池成员' : '未挂载'}`); inkTo(p, sl || !hc ? '' : rampInk(d.percent, 'cap'));
 setHTML(q('data-io'), sl ? `<span style="color:var(--ink-2)">${ic('moon', 'i-sm')} 休眠中</span>` : (sm.lv === 'warn' || sm.lv === 'crit' ? `<span class="st-${sm.lv}">${esc(sm.text)}</span> · ` : '') + (io ? `读 ${F.rateStr(io.read_rate)} · 写 ${F.rateStr(io.write_rate)}` : '无 IO 数据'));
 });
 const io = dev => { dev = String(dev || '').split('/').pop(); const map = {}; (o.diskio || []).forEach(z => { map[z.name] = z; }); for (let i = dev.length; i >= 1; i--) if (map[dev.slice(0, i)]) return map[dev.slice(0, i)]; return map[dev.replace(/\d+$/, '')] || null; };
@@ -3716,7 +3726,7 @@ const d = disksOf(o).find(z => z.name === a); if (!d) return;
 const sm = smartState(d), sl2 = isSleep(d), hc = +d.total > 0;
 dnum(x.v, hc ? d.percent : null); dbar(x.bar, hc ? d.percent / 100 : 0, sl2 ? 'sleep' : LV.cap(d.percent), 'cap'); inkTo(x.v, sl2 ? 'var(--ink-3)' : hc ? rampInk(d.percent, 'cap') : '');
 setHTML(x.pill, pillFor(sm.lv, sm.lv === '' ? '健康' : sm.lv === 'none' ? 'SMART 未知' : sm.lv === 'sleep' ? '休眠中' : '需要留意'));
-setHTML(x.leg, hc ? `<span>已用 <b>${F.dsizeStr(d.used)}</b></span><span>可用 <b>${F.dsizeStr(d.total - d.used)}</b></span><span>文件系统容量 <b>${F.dsizeStr(d.total)}</b></span>` : `<span>未挂载或无用量数据 · 硬盘容量 <b>${F.dsizeStr(d.size)}</b></span>`);
+setHTML(x.leg, hc ? `<span>已用 <b>${F.dsizeStr(d.used)}</b></span><span>可用 <b>${F.dsizeStr(d.total - d.used)}</b></span><span>文件系统容量 <b>${F.dsizeStr(d.total)}</b></span>` : (d.zfs_member ? `<span>ZFS 池成员盘 · 容量为池统一管理，硬盘裸容量 <b>${F.dsizeStr(d.size)}</b></span>` : `<span>未挂载或无用量数据 · 硬盘容量 <b>${F.dsizeStr(d.size)}</b></span>`));
 setHTML(x.notes, (sl2 ? `<div class="note sleep">${ic('moon')}<span>这块硬盘已停转休眠。飞牛监控不会主动唤醒它：容量与温度为休眠前的最后读数，SMART 会在它下次被系统唤醒时更新。</span></div>` : '')
 + (sm.lv === 'warn' || sm.lv === 'crit' ? `<div class="note warn">${ic('alert')}<span><b>${esc(sm.text)}。</b>建议确认 ${esc((d.mounts || []).join('、') || '该盘上的数据')} 有备份，并留意数值是否继续增长。</span></div>` : '')
 + (!sl2 && LV.dtemp(d.temp) ? `<div class="note warn">${ic('temp')}<span>温度 ${F.int(d.temp)}℃，已超过${LV.dtemp(d.temp) === 'crit' ? '严重' : '警告'}阈值（${LV.dtemp(d.temp) === 'crit' ? TH.diskTempCrit : TH.diskTempWarn}℃）。</span></div>` : ''));

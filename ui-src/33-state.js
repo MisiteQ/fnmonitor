@@ -97,6 +97,12 @@ const KIND_TXT = { nvme: 'NVMe', ssd: 'SSD', hdd: 'HDD', disk: '硬盘' };
 /** 这块盘属于哪个存储空间：从挂载点 /volN 取 N；没挂载（或只是系统盘分区）返回 0。
     fnOS 的「存储空间 4」就是 /vol4，二者编号一致，所以不需要问后端要名字。 */
 function volOf(d) {
+  // Issue #54：ZFS 池成员盘的挂载点属于 dataset/池而非成员块设备，mounts 为空，
+  // 后端已下发 zfs_mount（池挂载点），优先从它推导 vol 号。
+  if (d && d.zfs_mount) {
+    const zm = /^\/vol(\d+)(?:\/|$)/.exec(String(d.zfs_mount));
+    if (zm) return +zm[1];
+  }
   for (const mp of (d && d.mounts) || []) {
     const m = /^\/vol(\d+)(?:\/|$)/.exec(String(mp));
     if (m) return +m[1];
@@ -104,7 +110,9 @@ function volOf(d) {
   return 0;
 }
 /** 盘位卡左上角的标签：原来印 HDD/SSD，现在换成存储空间编号（未挂载的显式标出来） */
-const volLabel = d => volOf(d) ? `vol${volOf(d)}` : '未挂载';
+const volLabel = d => d && d.zfs_member
+  ? (d.zfs_mount ? `ZFS 池成员 · vol${volOf(d)}` : 'ZFS 池成员')
+  : (volOf(d) ? `vol${volOf(d)}` : '未挂载');
 /** 盘位排序：按存储空间号升序，同一空间内按设备名；未挂载的排最后 */
 const byVol = (a, b) => {
   const va = volOf(a), vb = volOf(b);

@@ -107,7 +107,7 @@ defineModule({
       p.firstChild.style.height = (has2 ? clamp(+d.percent, 0, 100) : 0).toFixed(1) + '%';
       const pc = sl || !has2 ? '' : rampAt(+d.percent, 'cap'); if (p.firstChild.style.background !== pc) p.firstChild.style.background = pc;
       // pips 上只印槽位号，hover 补全「插槽 6 · sdk」
-      p.title = `${diskSlot(d) != null ? `插槽 ${diskSlot(d)} · ` : ''}${d.name} · ${has2 ? '已用 ' + F.int(d.percent) + '%' : '未挂载 / 无用量数据'}${sl ? ' · 休眠中' : ''}`;
+      p.title = `${diskSlot(d) != null ? `插槽 ${diskSlot(d)} · ` : ''}${d.name} · ${has2 ? '已用 ' + F.int(d.percent) + '%' : (d.zfs_member ? 'ZFS 池成员' : '未挂载 / 无用量数据')}${sl ? ' · 休眠中' : ''}`;
     });
     // NET
     const rx = sumRx(o), tx = sumTx(o), ni = nets(o);
@@ -214,7 +214,7 @@ defineModule({
       setText(r.t, sl || !ok(d.temp) ? '--' : F.int(d.temp)); inkTo(r.t, sl || !ok(d.temp) ? '' : rampInk(+d.temp, 'dtemp'));
       const hasCap = +d.total > 0;
       el._g.set(hasCap ? +d.percent / 100 : 0, bs.lv === 'crit' ? 'crit' : bs.lv === 'warn' ? 'warn' : (LV.cap(d.percent) || ''), 'cap');
-      setText(r.cap, hasCap ? `${F.int(d.percent)}% · ${F.dsizeStr(d.used)} / ${F.dsizeStr(d.total)}` : `${F.dsizeStr(d.size)} · 未挂载`);
+      setText(r.cap, hasCap ? `${F.int(d.percent)}% · ${F.dsizeStr(d.used)} / ${F.dsizeStr(d.total)}` : `${F.dsizeStr(d.size)} · ${d.zfs_member ? 'ZFS 池成员' : '未挂载'}`);
       el.title = sl ? `${diskLabel(d)}（${d.name}） 已停转，监控不会唤醒它`
         : `${diskLabel(d)}（${d.name}） · ${bs.text}${bs.detail ? '：' + bs.detail : ''}${S.diskHealth && S.diskHealth.last_ts ? '（巡检于 ' + scanAgo() + '）' : ''}`;
     });
@@ -225,6 +225,11 @@ defineModule({
     setHTML(x.raid, raid.length || (rc.type && rc.type !== 'none') ? `<div class="card pad raid-sum tap" data-sheet="storage" role="button" tabindex="0"><div class="label">${ic('server')}阵列<span class="faint" style="margin-left:auto;font-weight:400">${esc(rc.label || '')}</span></div><div class="raid-chips">${raid.map(r => `<span class="pill ${(r.members || []).some(z => /\(F\)/.test(z)) ? 'crit' : 'ok'}"><span class="dot"></span>${esc(r.device)} · ${esc(r.status)}</span>`).join('')}${(rc.controllers || []).map(c => (c.vd || []).map(v => `<span class="pill ${v.badge === 'off' ? 'crit' : v.badge === 'on' ? 'ok' : ''}"><span class="dot"></span>VD${esc(v.vd)} ${esc(v.type || '')} · ${esc(v.state_label || v.state || '--')}</span>`).join('')).join('')}${rc.type && rc.type !== 'none' && !(rc.controllers || []).length ? `<span class="pill">${esc(rc.detail || rc.error || '未读取到阵列卡详情')}</span>` : ''}</div></div>` : '');
     const warnD = dd.filter(d => ['warn', 'crit'].includes(bayState(d).lv)), sleepD = dd.filter(isSleep);
     let dek = !dd.length ? '未检测到物理硬盘。' : `${dd.length} 块硬盘${has ? `，存储池共 <b>${F.dsizeStr(o.disk_size)}</b>，已用 ${F.int(o.disk_total)}%` : ''}。`;
+    // Issue #54：ZFS 池成员盘「未挂载」仅表示容量由池统一管理，追加警示条提醒用户勿误拆
+    const zfsD = dd.filter(d => d.zfs_member);
+    if (zfsD.length) {
+      dek += `<span class="note info" style="margin-top:6px;display:inline-flex;gap:6px;align-items:flex-start">${ic('info')}<span><b>ZFS 池成员盘 ${zfsD.length} 块</b>（${zfsD.map(d => esc(d.name)).join('、')}）正承载池数据，「未挂载」仅表示容量由池统一管理。请勿将其当作空闲盘拆下或格式化，否则会导致 ${zfsD[0].zfs_mount ? '该存储池' : '相关存储池'} 数据损坏。</span></span>`;
+    }
     const unknownD = dd.filter(d => bayState(d).lv === 'unknown');
     if (warnD.length) {
       // 把「哪块盘、什么型号、多大、在哪个存储空间、哪个槽位、什么问题」一次说全，

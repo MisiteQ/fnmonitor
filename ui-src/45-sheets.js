@@ -143,7 +143,7 @@ const SHEETS = {
         dd.forEach(d => {
           const q = s => x.disks.querySelector(`[${s}="${CSS.escape(d.name)}"]`), io = ioOf(o, d.name), sl = isSleep(d), sm = smartState(d), hc = +d.total > 0;
           dbar(q('data-b'), hc ? d.percent / 100 : 0, sl ? 'sleep' : LV.cap(d.percent), 'cap');
-          const p = q('data-p'); setText(p, hc ? `${F.int(d.percent)}% · ${F.dsizeStr(d.total)}` : `${F.dsizeStr(d.size)} · 未挂载`); inkTo(p, sl || !hc ? '' : rampInk(d.percent, 'cap'));
+          const p = q('data-p'); setText(p, hc ? `${F.int(d.percent)}% · ${F.dsizeStr(d.total)}` : `${F.dsizeStr(d.size)} · ${d.zfs_member ? 'ZFS 池成员' : '未挂载'}`); inkTo(p, sl || !hc ? '' : rampInk(d.percent, 'cap'));
           setHTML(q('data-io'), sl ? `<span style="color:var(--ink-2)">${ic('moon', 'i-sm')} 休眠中</span>` : (sm.lv === 'warn' || sm.lv === 'crit' ? `<span class="st-${sm.lv}">${esc(sm.text)}</span> · ` : '') + (io ? `读 ${F.rateStr(io.read_rate)} · 写 ${F.rateStr(io.write_rate)}` : '无 IO 数据'));
         });
         const io = dev => { dev = String(dev || '').split('/').pop(); const map = {}; (o.diskio || []).forEach(z => { map[z.name] = z; }); for (let i = dev.length; i >= 1; i--) if (map[dev.slice(0, i)]) return map[dev.slice(0, i)]; return map[dev.replace(/\d+$/, '')] || null; };
@@ -249,7 +249,7 @@ const SHEETS = {
         const sm = smartState(d), sl2 = isSleep(d), hc = +d.total > 0;
         dnum(x.v, hc ? d.percent : null); dbar(x.bar, hc ? d.percent / 100 : 0, sl2 ? 'sleep' : LV.cap(d.percent), 'cap'); inkTo(x.v, sl2 ? 'var(--ink-3)' : hc ? rampInk(d.percent, 'cap') : '');
         setHTML(x.pill, pillFor(sm.lv, sm.lv === '' ? '健康' : sm.lv === 'none' ? 'SMART 未知' : sm.lv === 'sleep' ? '休眠中' : '需要留意'));
-        setHTML(x.leg, hc ? `<span>已用 <b>${F.dsizeStr(d.used)}</b></span><span>可用 <b>${F.dsizeStr(d.total - d.used)}</b></span><span>文件系统容量 <b>${F.dsizeStr(d.total)}</b></span>` : `<span>未挂载或无用量数据 · 硬盘容量 <b>${F.dsizeStr(d.size)}</b></span>`);
+        setHTML(x.leg, hc ? `<span>已用 <b>${F.dsizeStr(d.used)}</b></span><span>可用 <b>${F.dsizeStr(d.total - d.used)}</b></span><span>文件系统容量 <b>${F.dsizeStr(d.total)}</b></span>` : (d.zfs_member ? `<span>ZFS 池成员盘 · 容量为池统一管理，硬盘裸容量 <b>${F.dsizeStr(d.size)}</b></span>` : `<span>未挂载或无用量数据 · 硬盘容量 <b>${F.dsizeStr(d.size)}</b></span>`));
         setHTML(x.notes, (sl2 ? `<div class="note sleep">${ic('moon')}<span>这块硬盘已停转休眠。飞牛监控不会主动唤醒它：容量与温度为休眠前的最后读数，SMART 会在它下次被系统唤醒时更新。</span></div>` : '')
           + (sm.lv === 'warn' || sm.lv === 'crit' ? `<div class="note warn">${ic('alert')}<span><b>${esc(sm.text)}。</b>建议确认 ${esc((d.mounts || []).join('、') || '该盘上的数据')} 有备份，并留意数值是否继续增长。</span></div>` : '')
           + (!sl2 && LV.dtemp(d.temp) ? `<div class="note warn">${ic('temp')}<span>温度 ${F.int(d.temp)}℃，已超过${LV.dtemp(d.temp) === 'crit' ? '严重' : '警告'}阈值（${LV.dtemp(d.temp) === 'crit' ? TH.diskTempCrit : TH.diskTempWarn}℃）。</span></div>` : ''));
