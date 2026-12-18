@@ -44,11 +44,19 @@ trap 'cp -f "$TMP_MANIFEST" manifest 2>/dev/null || true' EXIT
 TMP_MANIFEST=$(mktemp)
 cp manifest "$TMP_MANIFEST"
 
+# fnpack 的输出文件名取自 manifest 的 appname（当前是 fnmonitor.appstore.fpk），
+# 不能硬编码成 fnmonitor.fpk：改过 appname 后 mv 会找不到文件，set -e 下直接中断打包。
+APPNAME=$(sed -n 's/^appname=//p' "$TMP_MANIFEST" | head -1 | tr -d '[:space:]')
+if [ -z "$APPNAME" ]; then
+    echo "错误：无法从 manifest 解析 appname"
+    exit 1
+fi
+
 echo "[5/5] 分别打包 x86 / arm ..."
 for plat in x86 arm; do
     sed "s/^platform=.*/platform=$plat/" "$TMP_MANIFEST" > manifest
     "$FNPACK" build
-    mv -f fnmonitor.fpk "fnmonitor-$VERSION-$plat.fpk"
+    mv -f "$APPNAME.fpk" "fnmonitor-$VERSION-$plat.fpk"
     echo "  -> fnmonitor-$VERSION-$plat.fpk"
 done
 
