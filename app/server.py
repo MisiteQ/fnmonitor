@@ -17899,17 +17899,21 @@ def main():
     app = MonitorApp(args.data_dir, config, args.host, args.port, cfg_dir=original_dir)
     handler = app.make_handler()
     # ── fnOS 统一网关入口（Unix Socket，TLS 由网关终结）─────────
-    # 应用中心版（APPSTORE_MODE=True）：只走 unix socket，不监听 TCP。
-    # fnOS 探测到 TCP 端口会强制 type=url + port=xxx，跳过写 gateway_socket 到 entry 表。
-    # 非商店版：TCP 8777 + unix socket 并存（局域网直连 + 网关都能用）。
+    # 无论是否商店版，TCP 与 unix socket 两条路都并存、互不干扰：
+    #   统一网关 → /app/fnmonitor/xxx → Socket → Handler（strip 前缀）
+    #   局域网直连 → http://NAS:8777/xxx → TCP → Handler（原样路由）
+    # 商店版虽然以 unix socket 为主，但仍监听 TCP 供局域网直连与诊断使用；
+    # 桌面图标经 5666 网关走的是 socket，因此 socket 线程必须始终启动。
     gateway_httpd, gateway_socket_path = None, ""
     gw_bind = _bind_gateway_socket(handler)
     if gw_bind is not None:
         gateway_httpd, gateway_socket_path = gw_bind
-        if not APPSTORE_MODE:
-            # 非商店版：后台线程跑 unix socket，主线程跑 TCP
-            threading.Thread(target=gateway_httpd.serve_forever,
-                             name="GatewaySocket", daemon=True).start()
+        # 后台线程 serve_forever（主线程会被 TCP httpd.serve_forever 阻塞）。
+        # 不能因 APPSTORE_MODE 跳过：_bind_gateway_socket 已经 bind 并创建了 socket
+        # 文件，若不启动服务线程，该文件存在却无人 accept，网关请求会挂起直至
+        # 504（真机实测：应用中心图标打不开，而 TCP 8777 直连正常）。
+        threading.Thread(target=gateway_httpd.serve_forever,
+                         name="GatewaySocket", daemon=True).start()
         print("[fnmonitor] 统一网关已启动：%s" % gateway_socket_path)
 
     httpd, listen_hint, port, last_err = None, "", None, None

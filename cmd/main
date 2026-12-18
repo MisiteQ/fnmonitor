@@ -15,7 +15,13 @@ PID_FILE="${TRIM_PKGVAR}/server.pid"
 LOG_FILE="${TRIM_PKGVAR}/server.log"
 APP_DIR="${TRIM_APPDEST}"
 PORT="${TRIM_SERVICE_PORT:-8777}"
+# IT8613E 风扇/电压直读（issue #46）需要 CAP_SYS_RAWIO。安装/升级回调
+# (_priv_init.sh) 会在数据分区准备一份带该能力的专用解释器；存在则优先使用，
+# 否则回退系统 python3（非 x86 / 未装 setcap / 老版本环境无感降级）。
 PYTHON="python3"
+if [ -x "${TRIM_PKGVAR}/bin/python3-hwmon" ]; then
+    PYTHON="${TRIM_PKGVAR}/bin/python3-hwmon"
+fi
 LOG_MAX_BYTES=5242880   # server.log 超过 5MB 时启动前轮转为 server.log.1
 
 if [ -z "${TRIM_PKGVAR}" ] || [ -z "${APP_DIR}" ]; then

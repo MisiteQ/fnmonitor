@@ -32,6 +32,28 @@ if command -v setcap >/dev/null 2>&1; then
     [ -n "$_smartctl_bin" ] && setcap cap_sys_rawio=ep "$_smartctl_bin" 2>/dev/null || true
 fi
 
+# 3b) IT8613E 风扇/电压直读需要 CAP_SYS_RAWIO：issue #46 的直读代码
+#     (_it87_direct_fans/_it87_direct_volts) 以 r+b 打开 /dev/port。去 root 后
+#     应用以包用户运行，即便 /dev/port 有 ACL 也仍缺内核能力，会报
+#     Operation not permitted → 风扇/电压全部读不到。
+#     不能直接给系统 python3 setcap（会让整机所有 python 脚本获得 rawio，
+#     违背权限最小化），改为复制一份专用解释器到应用数据分区（升级不覆盖）
+#     再 setcap，由 cmd/main 优先使用。仅 root 的安装/升级回调执行此处。
+if [ "$(uname -m 2>/dev/null | grep -cE 'x86_64|i686|i386')" = "1" ] \
+   && command -v setcap >/dev/null 2>&1 && [ -n "${TRIM_PKGVAR}" ]; then
+    _base_py="$(command -v python3 2>/dev/null || true)"
+    if [ -n "$_base_py" ] && [ -x "$_base_py" ]; then
+        _hwpy="${TRIM_PKGVAR}/bin/python3-hwmon"
+        mkdir -p "$(dirname "$_hwpy")"
+        cp -f "$_base_py" "$_hwpy" 2>/dev/null || true
+        if [ -x "$_hwpy" ]; then
+            chown root:root "$_hwpy" 2>/dev/null || true
+            chmod 755 "$_hwpy" 2>/dev/null || true
+            setcap cap_sys_rawio=ep "$_hwpy" 2>/dev/null || true
+        fi
+    fi
+fi
+
 # 4) 设备/服务 socket ACL
 if command -v setfacl >/dev/null 2>&1; then
     # 磁盘块设备
@@ -121,9 +143,29 @@ if [ -f "$SRC_UI_CFG" ]; then
     done < <(awk '{print $2}' /proc/mounts 2>/dev/null | grep -E '^/vol')
 fi
 
+# 6b) sudoers 白名单：允许运行期 fnmonitor 用户免密执行 psql。
+#     server.py 的 sync_launcher_db()（切换打开方式、同步网关字段时调用）走
+#     sudo -u postgres psql 写 appcenter / trim_sac 库。去 root 后应用以包用户
+#     (fnmonitor) 运行，若没有这条白名单，psql 会索要密码而静默失败，表现为：
+#     设置页选「飞牛窗口」保存后，桌面图标仍按旧的 url 打开网页（真机实测）。
+#     只放行 psql 一个命令、限定目标用户 postgres，权限最小化。
+#     安装/升级回调以 root 运行，在此幂等写入 /etc/sudoers.d/。
+SUDOERS_PSQL="/etc/sudoers.d/fnmonitor_psql"
+PSQL_BIN="$(command -v psql 2>/dev/null || echo /usr/bin/psql)"
+if [ -n "$PSQL_BIN" ] && [ -d /etc/sudoers.d ]; then
+    printf '%s ALL=(postgres) NOPASSWD: %s\n' "${APP_USER}" "${PSQL_BIN}" > "${SUDOERS_PSQL}.tmp"
+    chmod 0440 "${SUDOERS_PSQL}.tmp"
+    # visudo 校验通过才替换，避免写坏 sudoers 导致 sudo 全局失效
+    if command -v visudo >/dev/null 2>&1 && visudo -c -f "${SUDOERS_PSQL}.tmp" >/dev/null 2>&1; then
+        mv -f "${SUDOERS_PSQL}.tmp" "${SUDOERS_PSQL}"
+    else
+        rm -f "${SUDOERS_PSQL}.tmp"
+    fi
+fi
+
 # 7) 桌面入口数据库同步（root 跑 psql）
-#    运行期 fnmonitor 用户无法 sudo -u postgres psql，
-#    安装/升级时以 root 同步 appcenter/trim_sac 数据库。
+#    安装/升级时以 root 同步 appcenter/trim_sac 数据库；运行期则由 6b 的
+#    sudoers 白名单授权 fnmonitor 用户调用 server.py sync_launcher_db()。
 #
 #    【关键认知 2026-12-13】trim_http_cgi 启动时从 trim_sac.entry 表读注册列表
 #    （不是 appcenter.app_service！），如果 entry 行的 gateway_socket / gateway_prefix
