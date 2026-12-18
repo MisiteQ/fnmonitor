@@ -46,6 +46,7 @@
    "update_autoclean": "number",
    "update_autodownload": "number",
    "update_autoupdate": "number",
+   "update_disabled": "bool",
    "update_download_dir": "str",
    "update_status": {
     "download_dir": "str",
