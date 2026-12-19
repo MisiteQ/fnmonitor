@@ -1,5 +1,5 @@
 appname=fnmonitor.appstore
-version=2.42.35
+version=2.42.36
 display_name=fnMonitor
 desc="""<b>fnOS 系统监控面板</b>：实时监控 CPU、内存、磁盘、网络、温度、功耗与 GPU，Docker 容器资源占用，端口占用与内置应用统计，支持历史趋势记录与数据持久化。<br><br>🏠 总览仪表盘（系统资源 + 硬盘 + 趋势合并一页）| 🐳 Docker · 端口 | 🖥 虚拟机 | ⚙️ 设置"""
 platform=x86
@@ -15,4 +15,4 @@ desktop_uidir=ui
 desktop_applaunchname=fnmonitor.appstore.Application
 micro_app=true
 disable_authorization_path=false
-changelog=① 修复 Issue #54：ZFS 池成员盘（zfs_member）在硬盘面板误标「未挂载」——后端识别 ZFS 归属并下发 zfs_member/zfs_mount 字段，成员盘显示「ZFS 池成员 · volN」，多池无归属时不猜归属避免误判为空闲盘；硬盘概述区追加警示条，提示成员盘正承载池数据、勿当作空闲盘拆下或格式化。<br><br>② 修复 Issue #58：切换「飞牛桌面打开方式」时，运行期写系统路径 ui/config 与应用中心数据库的失败（Permission denied / sudo 需密码）不再弹给用户，改为仅写 server.log；非 root 运行身份下这些本属预期现象。<br><br>③ 修复 Issue #57：商店版「飞牛桌面打开方式」无法切换到「独立网页」——取消后端静默强制回退，桌面图标走统一网关路径（/app/fnmonitor/），浏览器新标签页可直接打开；同步清理 trim_sac.entry.url 残留端口字段，避免旧 port 导致变砖。<br><br>① 修复去 root 后 CPU RAPL 功耗读不到（energy_uj 默认 0400 权限）：install/upgrade 回调自动写入 udev 规则并 chmod，手动安装场景在功耗面板显示单行 SSH 修复命令；运行期仍以非 root 只读。② 风扇标签名修复（Issue #56）：sensors 解析优先用传感器标签名，同一芯片多风扇可区分；hwmon 直读兜底同步补读 fanN_label。③ 商店版隐藏「软件更新」分组（内置更新已禁用）。④ 移除 UI 中所有「以 root 权限运行」旧文案，与非 root 运行身份一致。
+changelog=① 修复商店版（去 root）升级后应用中心图标打不开（504）：统一网关 unix socket 被 bind 创建后无人 accept，socket 服务线程改为始终启动，TCP 8777 与网关 socket 两条路并存、互不干扰。<br><br>② 修复「飞牛桌面打开方式」切换无效：安装/升级回调以最小权限写入 /etc/sudoers.d/fnmonitor_psql（仅放行 fnmonitor 免密执行指定参数的 psql，目标库限定 appcenter/trim_sac），运行期 sync_launcher_db() 可真正落库；apply_launcher_entry 不再吞掉 psql 失败，白名单未生效时用户能看到真实错误。<br><br>③ 修复 EVO 4（IT8613E）风扇/电压去 root 后读不到：仅 root 回调复制专用 python3 到数据分区并 setcap cap_sys_rawio=ep（不给系统 python3 加能力），cmd/main 优先使用，启动失败自动回退系统 python3。<br><br>① 修复 Issue #54：ZFS 池成员盘（zfs_member）在硬盘面板误标「未挂载」——后端识别 ZFS 归属并下发 zfs_member/zfs_mount 字段，成员盘显示「ZFS 池成员 · volN」，多池无归属时不猜归属避免误判为空闲盘；硬盘概述区追加警示条，提示成员盘正承载池数据、勿当作空闲盘拆下或格式化。<br><br>② 修复 Issue #58：切换「飞牛桌面打开方式」时，运行期写系统路径 ui/config 与应用中心数据库的失败（Permission denied / sudo 需密码）不再弹给用户，改为仅写 server.log；非 root 运行身份下这些本属预期现象。<br><br>③ 修复 Issue #57：商店版「飞牛桌面打开方式」无法切换到「独立网页」——取消后端静默强制回退，桌面图标走统一网关路径（/app/fnmonitor/），浏览器新标签页可直接打开；同步清理 trim_sac.entry.url 残留端口字段，避免旧 port 导致变砖。<br><br>① 修复去 root 后 CPU RAPL 功耗读不到（energy_uj 默认 0400 权限）：install/upgrade 回调自动写入 udev 规则并 chmod，手动安装场景在功耗面板显示单行 SSH 修复命令；运行期仍以非 root 只读。② 风扇标签名修复（Issue #56）：sensors 解析优先用传感器标签名，同一芯片多风扇可区分；hwmon 直读兜底同步补读 fanN_label。③ 商店版隐藏「软件更新」分组（内置更新已禁用）。④ 移除 UI 中所有「以 root 权限运行」旧文案，与非 root 运行身份一致。

@@ -3,14 +3,14 @@
 # fnMonitor
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.42.35-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.42.36-blue">
   <img alt="fnOS" src="https://img.shields.io/badge/fnOS-x86%20%7C%20arm64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-orange">
 </p>
 
 飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（企业微信 / 钉钉 / 飞书 / Bark / PushPlus / 企业微信应用 / Webhook 共 7 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
 
-- 当前版本：**v2.42.35**
+- 当前版本：**v2.42.36**
 - 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）、**[prcyu](https://github.com/prcyu)**（FN EVO 4 / IT8613E 风扇与电压寄存器直读）
 - 适用平台：fnOS **x86 + arm64**（最低系统版本 1.2.0）
 - 默认端口：**8777**（可改）
@@ -65,7 +65,7 @@
 
 ### 方式二：手动安装 FPK
 
-1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.35-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.35-arm.fpk`（飞牛 ARM 机型）
+1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.36-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.36-arm.fpk`（飞牛 ARM 机型）
 2. 飞牛 OS → **应用中心** → 左下角 **手动安装** → 选择 fpk 文件
 3. 安装后从桌面打开 **fnMonitor**，或直接访问 `http://<NAS_IP>:8777`
 
@@ -167,6 +167,7 @@ fnmonitor 不直接接管 USB，而是只读 fnOS「UPS 电源管理」已经启
 
 | 版本      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v2.42.36 | **🌐 商店版统一网关 504 修复 + 🖱 飞牛窗口切换落库 + 🌀 EVO 4 风扇直读权限**（感谢 [@prcyu](https://github.com/prcyu) 实机排查与 PR #60）<br><br>① **网关 504 修复**：v2.42.35 把网关 unix socket 服务线程改成 `if not APPSTORE_MODE` 才启动，但 `_bind_gateway_socket()` 已经 bind 并创建了 socket 文件，商店版跳过线程后该文件存在却无人 accept，桌面图标经 5666 统一网关挂起至 504，而 TCP 8777 直连正常。现 socket 线程始终启动，TCP 与 unix socket 两条路并存、互不干扰<br>② **飞牛窗口切换真正落库**：安装/升级回调以最小权限写入 `/etc/sudoers.d/fnmonitor_psql`，仅放行 fnmonitor 免密执行指定参数的 psql（目标库限定 `appcenter`/`trim_sac`，禁止 `-c`/`-f` 任意 SQL），运行期 `sync_launcher_db()` 可真正写库；`apply_launcher_entry` 不再吞掉 psql 失败，白名单未生效时用户能看到真实错误而非假成功<br>③ **EVO 4 风扇/电压直读权限**：仅 root 回调复制专用 python3 到数据分区并 `setcap cap_sys_rawio=ep`（不给系统 python3 加能力，避免整机所有 python 脚本获得 rawio），cmd/main 优先使用该解释器，启动失败自动回退系统 python3 |
 | v2.42.35 | **💽 ZFS 池成员盘误标「未挂载」修复 + 🔇 打开方式切换报错静默（Issue #54 / #58）**<br><br>① **ZFS 成员盘归属识别（Issue #54）**：ZFS 池挂载点属于 dataset/池，不属于成员块设备（`fstype=zfs_member`），此前硬盘面板把成员盘一律误标「未挂载」、容量列无使用率，存在被误当空闲盘拆下/格式化的风险。现后端从 lsblk 识别 `zfs_member` 成员盘并下发 `zfs_member` / `zfs_mount` 字段：单 ZFS 池时所有成员盘直接归属该池挂载点；多池且有 `zpool` 命令时解析 `zpool status -P` 的 by-partuuid 做精确反查；无 `zpool` 时不猜归属，只标记 `zfs_member`，避免多池误判。成员盘容量列保留盘裸容量口径，不把池百分比重复摊到每块盘<br>② **成员盘标签与警示条**：前端优先从 `zfs_mount` 推导 vol 号，成员盘显示「ZFS 池成员 · volN」；硬盘概述区追加警示条「ZFS 池成员盘 N 块（sdh、sdj…）正承载池数据，请勿当作空闲盘拆下或格式化」，让用户自行注意判断<br>③ **打开方式切换报错静默（Issue #58）**：切换「飞牛桌面打开方式」时，运行期写系统路径 ui/config 与应用中心数据库的失败（Permission denied / sudo 需密码）此前直接弹给用户，导致小白误以为「外网访问不了」。这些本属非 root 运行身份下的预期现象（特权写路径只能在 install/upgrade 回调以 root 一次性完成），现改为仅写 server.log，用户 toast 只剩中性提示「打开方式已切换」 |
 | v2.42.34 | **🖥 商店版「独立网页」可切换（Issue #57）**<br><br>① **修复商店版桌面打开方式无法切换到「独立网页」**（Issue #57）：此前后端保存时把 url 模式静默强制改回 iframe，用户以为设置生效、实际 config.json 一直是 iframe；现取消强制回退，商店版 url 模式桌面图标指向统一网关路径 `/app/fnmonitor/`（不带端口），浏览器新标签页可直接打开；启动时同步清理 `trim_sac.entry.url` JSON 里残留的 port 字段，避免旧 port 残留导致桌面拼出 `http://IP:8777/` 变砖 |
 | v2.42.33 | **🔋 修复去 root 后 CPU RAPL 功耗读不到 + 🌀 风扇标签名显示（Issue #56）**<br><br>① **RAPL 功耗恢复**：商店版降权到 `fnmonitor` 包用户后，fnOS 内核把 `/sys/class/powercap/intel-rapl:*/energy_uj` 默认权限收成 `0400 root:root`，非 root 一读即 Permission denied，功耗面板 CPU 封装/核心/非核心/内存四项全显示「—」。在 install/upgrade 回调新增 udev 规则（`99-fnmonitor-rapl.rules`）+ 立即 `chmod a+r` 当前 sysfs 节点，运行期仍以非 root 只读，不违反去 root 要求<br>② **风扇标签名（Issue #56）**：`sensors -j` 解析时风扇显示名错用芯片名，导致同一芯片多个风扇（如 HP 800 G3 的 `CPU Fan Speed` / `Power Supply Fan Speed`）全部显示成 `hp_wmi_sensors-virtual-0` 无法区分；现优先用传感器标签名，无标签时回退旧行为<br>③ **hwmon 直读兜底补标签**：`_hwmon_fans()` 同步补读 `fanN_label`，未装 lm-sensors 的精简系统也能显示标签名 |

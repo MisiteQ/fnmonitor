@@ -40,7 +40,10 @@ if (-not $pyExe -and $sh) {
         $pyExe = (Get-Command python3 -ErrorAction SilentlyContinue).Source
     }
 }
-if ($sh -and $pyExe) {
+if ($sh -and $pyExe -and $env:FNM_BUILD_UI_SH -eq "1") {
+    # 仅当显式设置 FNM_BUILD_UI_SH=1 时才走 sh 分支：Git Bash 内 sh 的 PATH
+    # 里 python3 是 WindowsApps 占位符（exit 9009），build_ui.sh 一调即挂。
+    $env:PATH = "$env:TEMP\fnm-py3shim;" + $env:PATH
     & $sh.Source tools/build_ui.sh
     if ($LASTEXITCODE -ne 0) { throw "前端构建失败：请检查 ui-src/ 后重试" }
 } elseif ($pyExe) {

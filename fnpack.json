@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.35/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.36/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,23 @@
             "is_docker": false,
             "service_port": "",
             "releases": {
+                "2.42.36": {
+                    "changelog": "v2.42.36 商店版统一网关 504 修复 + 飞牛窗口切换落库 + EVO 4 风扇直读权限（PR #60，感谢 @prcyu 实机排查）<br>① 网关 504：socket 服务线程不再受 APPSTORE_MODE 守护，始终启动，TCP 8777 与 unix socket 两条路并存<br>② 飞牛窗口切换落库：安装/升级回调写入 sudoers 白名单（限定 psql 参数与目标库 appcenter/trim_sac），运行期 sync_launcher_db() 真正写库；apply_launcher_entry 不再吞 psql 失败<br>③ EVO 4 风扇/电压：仅 root 回调复制专用 python3 到数据分区并 setcap cap_sys_rawio=ep，cmd/main 优先使用，失败回退系统 python3",
+                    "updated_at": "2026-12-19T12:00:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.36/fnmonitor-2.42.36-x86.fpk",
+                            "sha256": "4a318d5b5a843a8cf43e804d7696a9015d76d94774d13e613fe52200f3880b55",
+                            "size": 767815
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.36/fnmonitor-2.42.36-arm.fpk",
+                            "sha256": "f7e77b4b80c2be7581d2cf96018be1800621e44a728fd71f90c51dbbd7b5c748",
+                            "size": 767800
+                        }
+                    }
+                },
                 "2.42.35": {
                     "changelog": "v2.42.35 ZFS 池成员盘误标「未挂载」修复 + 打开方式切换报错静默（Issue #54 / #58）<br>① ZFS 成员盘归属识别（Issue #54）：成员盘（fstype=zfs_member）此前一律误标「未挂载」、容量列无使用率，存在被误当空闲盘拆下/格式化的风险。现后端从 lsblk 识别 zfs_member 成员盘并下发 zfs_member/zfs_mount 字段：单池时直接归属该池挂载点；多池且有 zpool 时解析 zpool status -P 的 by-partuuid 精确反查；无 zpool 时不猜归属。容量列保留盘裸容量口径，不把池百分比重复摊到每块盘<br>② 成员盘标签与警示条：前端显示「ZFS 池成员 · volN」；硬盘概述区追加警示条「ZFS 池成员盘 N 块正承载池数据，请勿当作空闲盘拆下或格式化」<br>③ 打开方式切换报错静默（Issue #58）：切换「飞牛桌面打开方式」时，运行期写系统路径 ui/config 与应用中心数据库的失败（Permission denied / sudo 需密码）不再弹给用户，改为仅写 server.log（非 root 运行身份下这些本属预期现象）",
                     "updated_at": "2026-12-18T12:30:00+08:00",
