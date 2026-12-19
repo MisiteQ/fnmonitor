@@ -148,20 +148,33 @@ fi
 #     sudo -u postgres psql 写 appcenter / trim_sac 库。去 root 后应用以包用户
 #     (fnmonitor) 运行，若没有这条白名单，psql 会索要密码而静默失败，表现为：
 #     设置页选「飞牛窗口」保存后，桌面图标仍按旧的 url 打开网页（真机实测）。
-#     只放行 psql 一个命令、限定目标用户 postgres，权限最小化。
-#     安装/升级回调以 root 运行，在此幂等写入 /etc/sudoers.d/。
+#     权限最小化：限定目标用户 postgres + 限定参数模板（仅放行 -U postgres、
+#     指定库名、-At、-v ON_ERROR_STOP=1），禁止 -c/-f 任意 SQL 与其它库。
+#     同时写 /usr/bin 与 /usr/local/bin 两个候选路径，避免回调与运行期
+#     PATH 解析错配导致 sudo 仍索要密码。写盘前用 visudo -c 校验。
 SUDOERS_PSQL="/etc/sudoers.d/fnmonitor_psql"
-PSQL_BIN="$(command -v psql 2>/dev/null || echo /usr/bin/psql)"
-if [ -n "$PSQL_BIN" ] && [ -d /etc/sudoers.d ]; then
-    printf '%s ALL=(postgres) NOPASSWD: %s\n' "${APP_USER}" "${PSQL_BIN}" > "${SUDOERS_PSQL}.tmp"
-    chmod 0440 "${SUDOERS_PSQL}.tmp"
-    # visudo 校验通过才替换，避免写坏 sudoers 导致 sudo 全局失效
-    if command -v visudo >/dev/null 2>&1 && visudo -c -f "${SUDOERS_PSQL}.tmp" >/dev/null 2>&1; then
-        mv -f "${SUDOERS_PSQL}.tmp" "${SUDOERS_PSQL}"
+_psql_candidates="/usr/bin/psql /usr/local/bin/psql"
+if [ -d /etc/sudoers.d ]; then
+    : > "${SUDOERS_PSQL}.tmp"
+    for _p in $_psql_candidates; do
+        [ -x "$_p" ] || continue
+        # 仅放行 sync_launcher_db() 实际使用的参数模板（顺序固定）
+        printf '%s ALL=(postgres) NOPASSWD: %s -U postgres -d appcenter -At -v ON_ERROR_STOP=1\n' "${APP_USER}" "${_p}" >> "${SUDOERS_PSQL}.tmp"
+        printf '%s ALL=(postgres) NOPASSWD: %s -U postgres -d trim_sac -At -v ON_ERROR_STOP=1\n'   "${APP_USER}" "${_p}" >> "${SUDOERS_PSQL}.tmp"
+    done
+    if [ -s "${SUDOERS_PSQL}.tmp" ]; then
+        chmod 0440 "${SUDOERS_PSQL}.tmp"
+        # visudo 校验通过才替换，避免写坏 sudoers 导致 sudo 全局失效
+        if command -v visudo >/dev/null 2>&1 && visudo -c -f "${SUDOERS_PSQL}.tmp" >/dev/null 2>&1; then
+            mv -f "${SUDOERS_PSQL}.tmp" "${SUDOERS_PSQL}"
+        else
+            rm -f "${SUDOERS_PSQL}.tmp"
+        fi
     else
         rm -f "${SUDOERS_PSQL}.tmp"
     fi
 fi
+unset _psql_candidates _p
 
 # 7) 桌面入口数据库同步（root 跑 psql）
 #    安装/升级时以 root 同步 appcenter/trim_sac 数据库；运行期则由 6b 的

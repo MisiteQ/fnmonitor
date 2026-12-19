@@ -17228,11 +17228,13 @@ def apply_launcher_entry(mode=None, port=None):
         if failed:
             file_msg += "；部分失败: %s" % "; ".join(failed)
     db_ok, db_msg = sync_launcher_db(mode=mode, port=port)
-    # 运行期非 root：db_ok 会因 psql 权限失败而 False，但这不是用户能感知的错误
+    # 运行期非 root：系统路径（ui/config）写入已降级为警告，不再当失败；
+    # 但 psql 落库必须按真实结果返回——PR #60 起 fnmonitor 用户经
+    # /etc/sudoers.d/fnmonitor_psql 白名单可跑 psql，若白名单未生效
+    # （手动安装通道无 root 回调等），不能再吞掉失败让用户拿到假成功。
     _euid = os.geteuid() if hasattr(os, "geteuid") else 0
     if _euid != 0:
         file_ok = True  # 系统路径写入失败已降级为警告
-        db_ok = True    # psql 同步留到升级回调
     return (file_ok and db_ok), file_msg + (("；" + db_msg) if db_msg else "")
 
 

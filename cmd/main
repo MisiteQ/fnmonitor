@@ -96,6 +96,20 @@ start() {
         say "已启动 ${APP_NAME}${TRIM_APPVER:+ v$TRIM_APPVER}（端口 $PORT，pid $(read_pid)）"
         exit 0
     fi
+    # python3-hwmon 副本损坏（存在但不是合法 ELF / 分区只读 / xattr 失效）时，
+    # 用它启动会立刻崩溃。回退系统 python3 重启一次，避免应用直接起不来。
+    if [ "$PYTHON" != "python3" ] && command -v python3 >/dev/null 2>&1; then
+        say "专用解释器启动失败，回退系统 python3"
+        PYTHON="python3"
+        nohup "$PYTHON" "$APP_DIR/server.py" --port "$PORT" --data-dir "$TRIM_PKGVAR" \
+            >> "$LOG_FILE" 2>&1 &
+        echo $! > "$PID_FILE"
+        sleep 1.5
+        if is_running; then
+            say "已启动 ${APP_NAME}${TRIM_APPVER:+ v$TRIM_APPVER}（端口 $PORT，pid $(read_pid)，系统 python3）"
+            exit 0
+        fi
+    fi
     echo "错误：$APP_NAME 启动失败，请查看日志 $LOG_FILE" > "$TRIM_TEMP_LOGFILE"
     tail -n 20 "$LOG_FILE" >> "$TRIM_TEMP_LOGFILE" 2>/dev/null
     say "启动失败，详见 $LOG_FILE"
