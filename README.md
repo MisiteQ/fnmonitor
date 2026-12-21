@@ -3,17 +3,17 @@
 # fnMonitor
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.42.36-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.42.43-blue">
   <img alt="fnOS" src="https://img.shields.io/badge/fnOS-x86%20%7C%20arm64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-orange">
 </p>
 
 飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（企业微信 / 钉钉 / 飞书 / Bark / PushPlus / 企业微信应用 / Webhook 共 7 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
 
-- 当前版本：**v2.42.36**
+- 当前版本：**v2.42.43**
 - 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）、**[prcyu](https://github.com/prcyu)**（FN EVO 4 / IT8613E 风扇与电压寄存器直读）
 - 适用平台：fnOS **x86 + arm64**（最低系统版本 1.2.0）
-- 默认端口：**8777**（可改）
+- 访问方式：飞牛桌面点击 **fnMonitor** 图标（统一网关 `/app/fnmonitor/`）；自分发版另支持 `http://<NAS_IP>:8777` 直连
 - 运行身份：**fnmonitor（非 root）**——特权操作（modprobe / setfacl / setcap / psql）仅在安装/升级回调中以 root 一次性完成，长期运行进程降权到包用户
 - 相关项目：**[Q飞牛+](https://github.com/MisiteQ/qfnplus-ha)** —— 把 fnmonitor 数据接入 Home Assistant 的 HACS 集成（纯只读，60+ 实体：CPU/内存/磁盘 SMART/GPU/Docker/网卡流量/功耗用电等）
 
@@ -65,9 +65,9 @@
 
 ### 方式二：手动安装 FPK
 
-1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.36-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.36-arm.fpk`（飞牛 ARM 机型）
+1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.43-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.43-arm.fpk`（飞牛 ARM 机型）
 2. 飞牛 OS → **应用中心** → 左下角 **手动安装** → 选择 fpk 文件
-3. 安装后从桌面打开 **fnMonitor**，或直接访问 `http://<NAS_IP>:8777`
+3. 安装后在飞牛桌面点击 **fnMonitor** 图标即可打开面板（统一网关入口 `/app/fnmonitor/`）
 
 > 若「手动安装」入口被关闭，SSH 执行：`appcenter-cli manual-install enable`
 
@@ -167,6 +167,11 @@ fnmonitor 不直接接管 USB，而是只读 fnOS「UPS 电源管理」已经启
 
 | 版本      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v2.42.43 | **🗄 修复 Issue #61：历史曲线只剩一个点**<br><br>① **根因**：SQLite WAL 模式下 `monitor.db` 依赖同目录的 `-wal` / `-shm` 侧文件；它们被其他用户读过一次后属主变成那个用户，fnmonitor 用户连库直接报「unable to open database file」，写库与查询全部静默失败（server.log 累计 3583 次 traceback 但面板完全无感）<br>② **启动自愈**：`_init()` 连库失败时自动检测 sidecar 属主异常并 `os.unlink` 删除，SQLite 自动重建（`localdata` 目录属主是 fnmonitor，unlink 同目录文件允许）<br>③ **不再静默吞错**：`write()` / `query()` 失败时不再只 `traceback.print_exc()`，snapshot 带上 `history_db.ok` / `history_db.msg` 状态；前端 hero 区出现 warn 提示「历史数据库不可写」，用户不再对着空曲线一头雾水 |
+| v2.42.41 | **🌐 回退 fnOS 标准反代机制（修复桌面首页 404）**<br><br>① **根因**：此前为关闭 IPv6 而删除了 manifest `service_port` 和 ui/config `port` 字段，导致 fnOS 不知道往哪转发，回退到飞牛桌面首页<br>② **回退标准机制**：恢复 `service_port=8777` + `port:"8777"`，fnOS 自动配置 nginx 反代 `/app/fnmonitor/` → `127.0.0.1:8777`，不再需要手写 SQL 修数据库、unix socket 网关、后台重放脚本<br>③ **IPv6 合规**：服务绑定 `0.0.0.0`（纯 IPv4），公网 IPv6 不暴露；用户可在设置页主动开启 IPv6 双栈 |
+| v2.42.40 | **🚑 紧急修复「升级后打开 fnMonitor 显示成飞牛桌面首页」**<br><br>① **根因**：升级后平台把 trim_sac.entry / appcenter.app_service 重置为包默认（gateway_socket/gateway_prefix 被写空），网关找不到本应用的 unix socket，回退到飞牛桌面默认页<br>② **运行期自动修复**：应用启动后新增后台修复线程，每 10 秒重试拉齐网关字段（最多 6 次），直到正确反代到本 socket，不再依赖一次性回调<br>③ **回调重放脱离进程组**：安装/升级回调的「延迟重放」此前是裸 `&` 子进程，被 fnOS 在 callback 返回后连坐杀死；改为独立可执行脚本 + nohup + disown，确保平台物化 ui/config 后真正能执行重放 |
+| v2.42.39 | **🌐 统一网关入口修复（/app/fnmonitor/ 404）+ 🔌 局域网 8777 直连开关**<br><br>① **网关 404 根因修复**：商店版一旦监听 TCP 8777，fnOS 即把应用判定为「独立端口模式」，物化 ui/config 时强制写 port 字段、不注册 gateway_socket/gateway_prefix → 登录后访问 /app/fnmonitor/ 404。现商店版默认不监听 TCP，仅通过 unix socket 网关对外；删除 manifest 的 `service_port`/`checkport` 与 ui/config 的 `port` 字段，从平台侧根除端口模式误判<br>② **桌面入口数据库修正**：trim_sac.entry.url 的 path 统一指向网关前缀 `/app/fnmonitor/`（无端口）；安装/升级回调在平台物化 ui/config 后延迟 15 秒重放一次，确保 gateway 字段不被写回空值<br>③ **新增「局域网端口直连（8777）」开关**（默认关闭）：确需用 `http://NAS_IP:8777` 直连的用户可在设置页主动开启，重启应用后生效；默认关闭保证安装时平台按网关模式正确注册<br>④ **IPv6 监听默认关闭**：服务默认只监听 IPv4，避免公网 IPv6 直达暴露端口；设置页新增「允许 IPv6 网络访问」开关（默认关闭，含安全风险提示） |
+| v2.42.37 | **🔒 IPv6 监听默认关闭（应用中心审核合规）**<br><br>① **默认不再监听公网 IPv6**：此前服务默认绑定 `::`（IPv4+IPv6 双栈），NAS 若有公网 IPv6 地址，8777 端口会直接暴露在公网。现默认只绑定 `0.0.0.0`（纯 IPv4），局域网 IPv4 直连不受影响<br>② **用户可主动开启 IPv6**：设置 → 服务·采集 新增「允许 IPv6 网络访问」开关（默认关闭），开启后才升级为 IPv4+IPv6 双栈监听；开关说明明确写出安全风险——若 IPv6 可从公网直达，务必先设置登录口令并在路由器防火墙拦截该端口 |
 | v2.42.36 | **🌐 商店版统一网关 504 修复 + 🖱 飞牛窗口切换落库 + 🌀 EVO 4 风扇直读权限**（感谢 [@prcyu](https://github.com/prcyu) 实机排查与 PR #60）<br><br>① **网关 504 修复**：v2.42.35 把网关 unix socket 服务线程改成 `if not APPSTORE_MODE` 才启动，但 `_bind_gateway_socket()` 已经 bind 并创建了 socket 文件，商店版跳过线程后该文件存在却无人 accept，桌面图标经 5666 统一网关挂起至 504，而 TCP 8777 直连正常。现 socket 线程始终启动，TCP 与 unix socket 两条路并存、互不干扰<br>② **飞牛窗口切换真正落库**：安装/升级回调以最小权限写入 `/etc/sudoers.d/fnmonitor_psql`，仅放行 fnmonitor 免密执行指定参数的 psql（目标库限定 `appcenter`/`trim_sac`，禁止 `-c`/`-f` 任意 SQL），运行期 `sync_launcher_db()` 可真正写库；`apply_launcher_entry` 不再吞掉 psql 失败，白名单未生效时用户能看到真实错误而非假成功<br>③ **EVO 4 风扇/电压直读权限**：仅 root 回调复制专用 python3 到数据分区并 `setcap cap_sys_rawio=ep`（不给系统 python3 加能力，避免整机所有 python 脚本获得 rawio），cmd/main 优先使用该解释器，启动失败自动回退系统 python3 |
 | v2.42.35 | **💽 ZFS 池成员盘误标「未挂载」修复 + 🔇 打开方式切换报错静默（Issue #54 / #58）**<br><br>① **ZFS 成员盘归属识别（Issue #54）**：ZFS 池挂载点属于 dataset/池，不属于成员块设备（`fstype=zfs_member`），此前硬盘面板把成员盘一律误标「未挂载」、容量列无使用率，存在被误当空闲盘拆下/格式化的风险。现后端从 lsblk 识别 `zfs_member` 成员盘并下发 `zfs_member` / `zfs_mount` 字段：单 ZFS 池时所有成员盘直接归属该池挂载点；多池且有 `zpool` 命令时解析 `zpool status -P` 的 by-partuuid 做精确反查；无 `zpool` 时不猜归属，只标记 `zfs_member`，避免多池误判。成员盘容量列保留盘裸容量口径，不把池百分比重复摊到每块盘<br>② **成员盘标签与警示条**：前端优先从 `zfs_mount` 推导 vol 号，成员盘显示「ZFS 池成员 · volN」；硬盘概述区追加警示条「ZFS 池成员盘 N 块（sdh、sdj…）正承载池数据，请勿当作空闲盘拆下或格式化」，让用户自行注意判断<br>③ **打开方式切换报错静默（Issue #58）**：切换「飞牛桌面打开方式」时，运行期写系统路径 ui/config 与应用中心数据库的失败（Permission denied / sudo 需密码）此前直接弹给用户，导致小白误以为「外网访问不了」。这些本属非 root 运行身份下的预期现象（特权写路径只能在 install/upgrade 回调以 root 一次性完成），现改为仅写 server.log，用户 toast 只剩中性提示「打开方式已切换」 |
 | v2.42.34 | **🖥 商店版「独立网页」可切换（Issue #57）**<br><br>① **修复商店版桌面打开方式无法切换到「独立网页」**（Issue #57）：此前后端保存时把 url 模式静默强制改回 iframe，用户以为设置生效、实际 config.json 一直是 iframe；现取消强制回退，商店版 url 模式桌面图标指向统一网关路径 `/app/fnmonitor/`（不带端口），浏览器新标签页可直接打开；启动时同步清理 `trim_sac.entry.url` JSON 里残留的 port 字段，避免旧 port 残留导致桌面拼出 `http://IP:8777/` 变砖 |

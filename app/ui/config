@@ -7,15 +7,7 @@
             "protocol": "http",
             "port": "8777",
             "url": "/",
-            "width": 1280,
-            "height": 820,
-            "allUsers": true,
-            "control": {
-                "accessPerm": "readonly",
-                "fullUrlPerm": "readonly",
-                "portPerm": "readonly",
-                "pathPerm": "readonly"
-            }
+            "allUsers": true
         }
     }
 }

@@ -41,6 +41,10 @@ function computeHealth(o) {
   });
   const dk = S.docker || o.docker;
   if (dockerOk(dk)) { const stopped = (dk.containers || []).filter(x => !ctrRun(x)); if (stopped.length) add('info', 'docker', `${stopped.length} 个容器未运行`, null, 'docker', stopped.map(x => x.name).sort().join('|')); }
+  // issue #61：历史库健康状态——后端在 monitor.db 连不上 / 写失败时置 ok=false
+  // 并带原因。前端在 hero issues 里提示，避免用户看到历史曲线只剩一个点还完全无感。
+  const hdb = o.history_db || {};
+  if (hdb.ok === false) add('warn', 'history_db', `历史数据库不可写：${hdb.msg || '无法打开 monitor.db'}（历史曲线可能只剩一个点）`, null, null, 'warn:history_db:' + String(hdb.msg || '').slice(0, 80));
   // 忽略分流：指纹一致 → 已忽略（不计入结论与健康分）；指纹变化 → 重新提醒并标注
   const issues = [], ignored = [];
   all.forEach(it => { const ig = Ignore.get(it.key); if (ig && ig.fp === it.fp) ignored.push(it); else { if (ig) { it.changed = true; it.text += ' · 较忽略时有变化'; } issues.push(it); } });

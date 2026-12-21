@@ -137,7 +137,7 @@ UPDATE_DISABLED = True
 APPSTORE_MODE = True
 # 下载加速：直连 GitHub 下载域在国内常不可达，失败后自动依次尝试公共加速镜像
 GH_MIRRORS = ["", "https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/", "https://gh.llkk.cc/"]
-DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "update_autoclean": 1, "traffic_exclude_bridge": 0, "traffic_exclude_lan": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "iframe", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1}
+DEFAULT_CONFIG = {"interval": 10, "retention_days": 7, "port": 0, "history_interval": 60, "weather_city": "", "data_dir": "", "update_download_dir": "", "update_autocheck": 1, "update_autodownload": 0, "update_autoupdate": 0, "update_autoclean": 1, "traffic_exclude_bridge": 0, "traffic_exclude_lan": 0, "power_tdp_w": 65, "power_rate_yuan": 0.6, "power_price_periods": [], "power_disk_typical_w": 8, "power_disks": [], "power_nic_fixed_w": 5, "power_base_w": 8, "power_gpus": [], "power_extra_w": 0, "power_extras": [], "disk_standby_protect": 1, "disk_scan_enabled": 1, "disk_scan_interval_h": 6, "disk_scan_notify": 0, "threshold_notify": 0, "open_mode": "iframe", "monthly_summary_enabled": 0, "auth_enabled": 0, "auth_password_hash": "", "auth_session_days": 7, "ec_fan_probe": 0, "fan_driver_probe": 1, "ipv6_listen": 0, "lan_tcp_listen": 0}
 # 提醒阈值（v2.18.0 新增）：前端「设置 → 提醒阈值」写入 ui.json 的 thresholds 字段，
 # 界面着色 / 趋势阈值线 / 首页结论与健康报告共用同一口径。键 → (默认值, 最小, 最大)
 THRESHOLD_SPEC = {
@@ -11287,7 +11287,54 @@ class History:
         # 触发的 SELECT 把已 STANDBY 的机械硬盘唤醒
         self._read_memo = {}
         self._memo_lock = threading.Lock()
+        # 历史库健康状态（issue #61）：None=未探测 / True=可读写 / False=异常。
+        # 前端据此在 hero issues 里提示「历史数据库不可写」，避免用户看到
+        # 曲线只剩一个点还完全无感。
+        self._health_ok = None
+        self._health_msg = ""
         self._init()
+
+    def health_dict(self):
+        """snapshot 暴露给前端的健康状态（issue #61）。"""
+        return {"ok": bool(self._health_ok), "msg": self._health_msg}
+
+    def _mark_ok(self):
+        self._health_ok = True
+        self._health_msg = ""
+
+    def _mark_bad(self, msg):
+        # 只保留最新一条原因，避免反复刷新把有用信息刷掉
+        if self._health_ok is not False or msg != self._health_msg:
+            self._health_ok = False
+            self._health_msg = str(msg or "")[:200]
+
+    def _self_heal_wal_sidecars(self):
+        """issue #61 启动自愈：WAL 模式下 monitor.db-wal / -shm 被其他用户
+        读过一次后属主变成那个用户，后续 fnmonitor 用户连库直接
+        'unable to open database file'。localdata 目录属主是 fnmonitor，
+        unlink 同目录文件是允许的，删掉 sidecar 后 SQLite 会自动重建。
+        仅当主库存在、且 sidecar 属主不是自己时才删。"""
+        if not is_linux():
+            return
+        try:
+            own_uid = os.geteuid()
+        except Exception:
+            return
+        for suffix in ("-wal", "-shm"):
+            p = self.db_path + suffix
+            try:
+                st = os.stat(p)
+            except FileNotFoundError:
+                continue
+            except Exception:
+                continue
+            if st.st_uid != own_uid:
+                try:
+                    os.unlink(p)
+                    print("[fnmonitor] 历史库自愈：删除属主异常的 %s (uid=%d)"
+                          % (p, st.st_uid), flush=True)
+                except Exception as e:
+                    print("[fnmonitor] 历史库自愈失败 %s: %s" % (p, e), flush=True)
 
     def _asleep(self):
         """monitor.db 所在硬盘是否处于休眠（任何 sqlite 读都可能唤醒它）。"""
@@ -11322,8 +11369,25 @@ class History:
         return rows
 
     def _init(self):
+        # issue #61：先尝试连库；连不上且 monitor.db 存在时，先自愈删
+        # 属主异常的 -wal/-shm sidecar 再重试一次，避免历史库静默停摆
+        # （此前 traceback.print_exc() 后不处理，重启应用也没用）。
         try:
             conn = sqlite3.connect(self.db_path, timeout=15)
+        except Exception as e:
+            if os.path.isfile(self.db_path):
+                self._self_heal_wal_sidecars()
+                try:
+                    conn = sqlite3.connect(self.db_path, timeout=15)
+                except Exception as e2:
+                    self._mark_bad(str(e2) or str(e))
+                    traceback.print_exc()
+                    return
+            else:
+                self._mark_bad(str(e))
+                traceback.print_exc()
+                return
+        try:
             try:
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.execute("CREATE TABLE IF NOT EXISTS metrics (ts REAL NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL)")
@@ -11369,8 +11433,11 @@ class History:
                 conn.commit()
             finally:
                 conn.close()
-        except Exception:
+        except Exception as e:
+            self._mark_bad(str(e))
             traceback.print_exc()
+            return
+        self._mark_ok()
 
     def disk_health_read(self):
         """全部硬盘的最新巡检结果（dev -> dict）。
@@ -11540,7 +11607,11 @@ class History:
                 conn.commit()
             finally:
                 conn.close()
-        except Exception:
+            self._mark_ok()
+        except Exception as e:
+            # issue #61：写库失败要明确标记 health，不能只 traceback 到日志。
+            # 否则「历史曲线只剩一个点」用户完全无感。
+            self._mark_bad(str(e))
             traceback.print_exc()
 
     def query(self, metric, seconds, limit=7200):
@@ -11562,7 +11633,11 @@ class History:
                 rows = cur.fetchall()[::-1]
             finally:
                 conn.close()
-        except Exception:
+            self._mark_ok()
+        except Exception as e:
+            # issue #61：不能再静默 return []——「无数据」和「查询失败」必须
+            # 能被前端区分。这里把 health 置 False，snapshot 会带出来。
+            self._mark_bad(str(e))
             return []
         return self._memo(key, rows)
 
@@ -12679,6 +12754,12 @@ class Collector(threading.Thread):
         snapshot["uptime"] = read_uptime()
         snapshot["ts"] = now
         snapshot["interval"] = interval
+        # issue #61：把历史库健康状态暴露给前端，hero issues 会据此提示
+        # 「历史数据库不可写」，避免用户看到曲线只剩一个点完全无感。
+        try:
+            snapshot["history_db"] = self.db.health_dict()
+        except Exception:
+            snapshot["history_db"] = {"ok": True, "msg": ""}
 
         # ---- 写历史（默认每 60 秒一条，持久保存，重开应用不丢失；可在设置中改采样间隔） ----
         hist_interval = int(self.config.get("history_interval", DEFAULT_CONFIG["history_interval"]) or DEFAULT_CONFIG["history_interval"])
@@ -16056,7 +16137,8 @@ class MonitorApp:
         for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "update_autoclean",
                   "traffic_exclude_bridge", "traffic_exclude_lan",
                   "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe", "fan_driver_probe",
-                  "disk_scan_enabled", "disk_scan_notify", "threshold_notify"):
+                  "disk_scan_enabled", "disk_scan_notify", "threshold_notify", "ipv6_listen",
+                  "lan_tcp_listen"):
             if k in data:
                 updates[k] = onoff(data[k])
         # 硬盘巡检间隔：0 = 关闭；其余就近取档位（6/12/24/72/168 小时）
@@ -17396,9 +17478,9 @@ def sync_launcher_db(mode=None, port=None):
                  "UPDATE app_service SET %s WHERE service_name = %s;"
                  % (", ".join(need), lit(launch)))
             changed.append("app_service." + "、".join(n.split("=")[0].strip() for n in need))
-        # 商店版：清掉 trim_sac.entry.url JSON 里残留的 port 字段，避免桌面在「独立网页」
-        # 模式下按旧 port 拼出 http://IP:<port>/ 变砖。网关模式下桌面应走
-        # http://${host}/app/fnmonitor/，不带端口。
+        # 商店版：trim_sac.entry.url JSON 必须指向网关前缀（path=/app/fnmonitor/，
+        # 无端口），否则桌面会话按旧 port 拼 http://IP:<port>/ 变砖，或按 path=/
+        # 拼地址与注册的反代路径对不上 → 登录后访问 /app/fnmonitor/ 404。
         if APPSTORE_MODE:
             cur = psql("trim_sac",
                        "SELECT COALESCE((SELECT url FROM entry WHERE service_name = %s), '');"
@@ -17407,16 +17489,20 @@ def sync_launcher_db(mode=None, port=None):
                 eurl = json.loads(cur) if cur else {}
             except Exception:
                 eurl = {}
-            if isinstance(eurl, dict) and eurl.get("port"):
+            if not isinstance(eurl, dict):
+                eurl = {}
+            need_eurl = (str(eurl.get("port") or "") != ""
+                         or str(eurl.get("path") or "") != (gw_prefix + "/"))
+            if need_eurl:
                 new_eurl = json.dumps(
-                    {"protocol": eurl.get("protocol") or "",
+                    {"protocol": "",
                      "port": "",
-                     "path": eurl.get("path") or "/"},
+                     "path": gw_prefix + "/"},
                     separators=(",", ":"), ensure_ascii=False)
                 psql("trim_sac",
                      "UPDATE entry SET url = %s WHERE service_name = %s;"
                      % (lit(new_eurl), lit(launch)))
-                changed.append("entry.url(清端口)")
+                changed.append("entry.url(网关路径)")
     except Exception as e:
         return False, "桌面入口数据库同步失败: %s" % e
     if changed:
@@ -17447,7 +17533,8 @@ def load_config(data_dir):
     for k in ("update_autocheck", "update_autodownload", "update_autoupdate", "update_autoclean",
               "traffic_exclude_bridge", "traffic_exclude_lan",
               "disk_standby_protect", "monthly_summary_enabled", "auth_enabled", "ec_fan_probe", "fan_driver_probe",
-              "disk_scan_enabled", "disk_scan_notify", "threshold_notify"):
+              "disk_scan_enabled", "disk_scan_notify", "threshold_notify", "ipv6_listen",
+              "lan_tcp_listen"):
         if k in user:
             cfg[k] = onoff(user[k])
     if "disk_scan_interval_h" in user:
@@ -17638,16 +17725,21 @@ class DualStackHTTPServer(BoundedHTTPServer):
         super().server_bind()
 
 
-def _bind_server(bind_host, port, handler):
-    """创建并绑定 HTTP 服务；失败抛异常。返回 (httpd, 监听说明)。"""
+def _bind_server(bind_host, port, handler, ipv6_listen=False):
+    """创建并绑定 HTTP 服务；失败抛异常。返回 (httpd, 监听说明)。
+
+    审核合规要求：默认只监听 IPv4（0.0.0.0），不绑定 IPv6，避免服务
+    直接暴露到公网 IPv6。仅当用户在「设置 → 服务·采集」中主动开启
+    ipv6_listen 时才升级为 IPv4+IPv6 双栈监听。"""
     if bind_host in ("0.0.0.0", "", None):
-        try:
-            return DualStackHTTPServer(("::", port), handler), ":: (IPv4+IPv6)"
-        except (OSError, OverflowError) as e:
-            if isinstance(e, OverflowError) or getattr(e, "errno", None) == 98:
-                raise            # 端口越界 / 被占用：IPv4 回退同样会失败
-            traceback.print_exc()
-            return BoundedHTTPServer(("0.0.0.0", port), handler), "0.0.0.0 (IPv4)"
+        if ipv6_listen:
+            try:
+                return DualStackHTTPServer(("::", port), handler), ":: (IPv4+IPv6)"
+            except (OSError, OverflowError) as e:
+                if isinstance(e, OverflowError) or getattr(e, "errno", None) == 98:
+                    raise        # 端口越界 / 被占用：IPv4 回退同样会失败
+                traceback.print_exc()
+        return BoundedHTTPServer(("0.0.0.0", port), handler), "0.0.0.0 (IPv4)"
     return BoundedHTTPServer((bind_host, port), handler), bind_host
 
 
@@ -17900,100 +17992,48 @@ def main():
 
     app = MonitorApp(args.data_dir, config, args.host, args.port, cfg_dir=original_dir)
     handler = app.make_handler()
-    # ── fnOS 统一网关入口（Unix Socket，TLS 由网关终结）─────────
-    # 无论是否商店版，TCP 与 unix socket 两条路都并存、互不干扰：
-    #   统一网关 → /app/fnmonitor/xxx → Socket → Handler（strip 前缀）
-    #   局域网直连 → http://NAS:8777/xxx → TCP → Handler（原样路由）
-    # 商店版虽然以 unix socket 为主，但仍监听 TCP 供局域网直连与诊断使用；
-    # 桌面图标经 5666 网关走的是 socket，因此 socket 线程必须始终启动。
-    gateway_httpd, gateway_socket_path = None, ""
-    gw_bind = _bind_gateway_socket(handler)
-    if gw_bind is not None:
-        gateway_httpd, gateway_socket_path = gw_bind
-        # 后台线程 serve_forever（主线程会被 TCP httpd.serve_forever 阻塞）。
-        # 不能因 APPSTORE_MODE 跳过：_bind_gateway_socket 已经 bind 并创建了 socket
-        # 文件，若不启动服务线程，该文件存在却无人 accept，网关请求会挂起直至
-        # 504（真机实测：应用中心图标打不开，而 TCP 8777 直连正常）。
-        threading.Thread(target=gateway_httpd.serve_forever,
-                         name="GatewaySocket", daemon=True).start()
-        print("[fnmonitor] 统一网关已启动：%s" % gateway_socket_path)
 
     httpd, listen_hint, port, last_err = None, "", None, None
-    # 商店版（APPSTORE_MODE）：监听 TCP 8777（QDocument 模式）。
-    # fnOS 看到 ui/config 的 port 字段，自动注册到网关，局域网/中继都能访问。
-    # 不需要 unix socket 网关，不需要手写 SQL 修 entry 表。
-    if APPSTORE_MODE:
-        want = int(config.get("port") or 0) or args.port or 8777
-        candidates = []
-        for p in (want, args.port, 8777):
-            if p not in candidates:
-                candidates.append(p)
-        for p in candidates:
-            if not (1 <= int(p) <= 65535):
-                print("[fnmonitor] 配置端口 %s 无效（须 1–65535），尝试回退" % p)
-                continue
-            try:
-                httpd, listen_hint = _bind_server(args.host, int(p), handler)
-                port = int(p)
-                break
-            except Exception as e:
-                last_err = e
-                print("[fnmonitor] 端口 %s 绑定失败（%s），尝试回退" % (p, e))
-        if httpd is None:
-            raise SystemExit("[fnmonitor] 无可用端口: %s" % last_err)
-        if port != want:
-            print("[fnmonitor] 已回退到端口 %d（配置端口 %s 不可用）" % (port, want))
-        app.port = port
-    else:
-        # 非商店版：TCP 8777 + unix socket 并存（局域网直连 + 网关都能用）
-        want = int(config.get("port") or 0) or args.port
-        candidates = []
-        for p in (want, args.port, 8777):
-            if p not in candidates:
-                candidates.append(p)
-        for p in candidates:
-            if not (1 <= int(p) <= 65535):
-                print("[fnmonitor] 配置端口 %s 无效（须 1–65535），尝试回退" % p)
-                continue
-            try:
-                httpd, listen_hint = _bind_server(args.host, int(p), handler)
-                port = int(p)
-                break
-            except Exception as e:
-                last_err = e
-                print("[fnmonitor] 端口 %s 绑定失败（%s），尝试回退" % (p, e))
-        if httpd is None:
-            raise SystemExit("[fnmonitor] 无可用端口: %s" % last_err)
-        if port != want:
-            print("[fnmonitor] 已回退到端口 %d（配置端口 %s 不可用）" % (port, want))
-        app.port = port
+    # IPv6 监听开关：审核要求默认只监听 IPv4（0.0.0.0），不暴露公网 IPv6；
+    # 用户在设置页主动开启后才升级为 IPv4+IPv6 双栈（::）。
+    _ipv6_listen = bool(config.get("ipv6_listen"))
+    # fnOS 标准反代机制：manifest 声明 service_port=8777 + ui/config 声明
+    # port:"8777" → fnOS 自动配置 nginx 反代 /app/fnmonitor/ → 127.0.0.1:8777。
+    # 商店版必须始终监听 TCP 8777（IPv4 only），否则 fnOS 不知道往哪转发。
+    want = int(config.get("port") or 0) or args.port
+    candidates = []
+    for p in (want, args.port, 8777):
+        if p not in candidates:
+            candidates.append(p)
+    for p in candidates:
+        if not (1 <= int(p) <= 65535):
+            print("[fnmonitor] 配置端口 %s 无效（须 1–65535），尝试回退" % p)
+            continue
+        try:
+            httpd, listen_hint = _bind_server(args.host, int(p), handler, ipv6_listen=_ipv6_listen)
+            port = int(p)
+            break
+        except Exception as e:
+            last_err = e
+            print("[fnmonitor] 端口 %s 绑定失败（%s），尝试回退" % (p, e))
+    if httpd is None:
+        raise SystemExit("[fnmonitor] 无可用端口: %s" % last_err)
+    if port != want:
+        print("[fnmonitor] 已回退到端口 %d（配置端口 %s 不可用）" % (port, want))
+    app.port = port
     # 按用户配置同步桌面入口（升级包会覆盖 ui/config 并把应用中心数据库重置为
-    # 包默认 iframe，type 与端口一并恢复；apply_launcher_entry 内部会同步 fnOS
-    # 应用中心数据库——桌面点击行为由数据库决定）。使用实际监听端口。
+    # 包默认；apply_launcher_entry 内部会同步 fnOS 应用中心数据库——桌面点击
+    # 行为由数据库决定）。使用实际监听端口。
     # 去 root 后，运行期 fnmonitor 用户对系统路径的 ui/config 无写权限，
     # 这些写入会静默失败（不影响功能），系统路径同步由 install/upgrade 回调完成。
     try:
         _m = str(config.get("open_mode") or "").lower()
-        # 商店版：不把 port 写进 ui/config——fnOS 看到 port 字段就会把应用判定为
-        # "独立端口模式"，忽略 gatewaySocket/gatewayPrefix，导致网关 404。
-        # TCP 8777 仍然监听（局域网直连用），只是不暴露给 fnOS。
-        _launcher_port = None if APPSTORE_MODE else port
-        ok_l, msg_l = apply_launcher_entry(mode=(_m or None), port=_launcher_port)
+        ok_l, msg_l = apply_launcher_entry(mode=(_m or None), port=port)
         if not ok_l and os.geteuid() == 0:
             print("[fnmonitor] 桌面入口配置同步失败: %s" % msg_l)
     except Exception as e:
         if os.geteuid() == 0:
             print("[fnmonitor] 桌面入口配置同步异常: %s" % e)
-    # 统一网关字段：即使 open_mode / port 都没变，也要确保 app_service 表里的
-    # gateway_socket / gateway_prefix 被 fnOS 框架正确登记（apply_launcher_entry
-    # 在 mode=None, port=None 时直接返回，跳过 sync_launcher_db）。
-    try:
-        ok_gw, msg_gw = sync_launcher_db(mode=None, port=None)
-        if msg_gw and os.geteuid() == 0:
-            print("[fnmonitor] %s" % msg_gw)
-    except Exception as e:
-        if os.geteuid() == 0:
-            print("[fnmonitor] 网关字段同步异常: %s" % e)
     # manifest 同步只修正磁盘文件；应用中心登记必须由应用中心 daemon 升级完成。
     # 旧版直接解包升级留下的 FPK 在新版首次启动时补走一次原生升级，整个过程
     # 放在后台线程，避免阻塞 HTTP 服务健康检查。
@@ -18093,9 +18133,6 @@ def main():
                 pass
         if httpd is not None:
             threading.Thread(target=httpd.shutdown, daemon=True).start()
-        # 统一网关入口：APPSTORE_MODE 时是主线程阻塞，非商店版是后台线程；都需要单独 shutdown
-        if gateway_httpd is not None:
-            threading.Thread(target=gateway_httpd.shutdown, daemon=True).start()
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, shutdown)
@@ -18106,18 +18143,11 @@ def main():
     if not app._auth_required():
         print("[fnmonitor] 提示：未启用登录口令，仅允许通过 IP / 局域网主机名访问（Host 白名单）")
     try:
-        # 商店版和非商店版：主线程都跑 TCP（QDocument 模式）
         httpd.serve_forever()
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
         app.collector.stop()
-        # 清理 Unix Socket 文件（让下次启动不会遇到 EADDRINUSE）
-        if gateway_socket_path and os.path.exists(gateway_socket_path):
-            try:
-                os.unlink(gateway_socket_path)
-            except Exception:
-                pass
 
 
 if __name__ == "__main__":

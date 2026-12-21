@@ -153,7 +153,9 @@ fi
 #     同时写 /usr/bin 与 /usr/local/bin 两个候选路径，避免回调与运行期
 #     PATH 解析错配导致 sudo 仍索要密码。写盘前用 visudo -c 校验。
 SUDOERS_PSQL="/etc/sudoers.d/fnmonitor_psql"
-_psql_candidates="/usr/bin/psql /usr/local/bin/psql"
+# 动态探测 psql 真实路径，不再硬编码候选（真机实测：fnOS 不同版本 psql 路径
+# 可能不在 /usr/bin 或 /usr/local/bin，导致候选全部落空、白名单文件没写出来）。
+_psql_candidates="$(command -v psql 2>/dev/null) /usr/bin/psql /usr/local/bin/psql"
 if [ -d /etc/sudoers.d ]; then
     : > "${SUDOERS_PSQL}.tmp"
     for _p in $_psql_candidates; do
@@ -176,65 +178,8 @@ if [ -d /etc/sudoers.d ]; then
 fi
 unset _psql_candidates _p
 
-# 7) 桌面入口数据库同步（root 跑 psql）
-#    安装/升级时以 root 同步 appcenter/trim_sac 数据库；运行期则由 6b 的
-#    sudoers 白名单授权 fnmonitor 用户调用 server.py sync_launcher_db()。
-#
-#    【关键认知 2026-12-13】trim_http_cgi 启动时从 trim_sac.entry 表读注册列表
-#    （不是 appcenter.app_service！），如果 entry 行的 gateway_socket / gateway_prefix
-#    为空，trim_http_cgi 不会注册 /app/fnmonitor 反代 → 桌面点开 404 "Not Found"。
-#    appcenter.app_service 只是应用中心展示用，不影响反代。
-LAUNCH="${APP_NAME}.Application"
-APP_NAME_DB="${APP_NAME}"
-GW_SOCK="/var/apps/${APP_NAME}/target/fnmonitor.sock"
-GW_PREFIX="/app/fnmonitor"
-# 必须带 http:// 前缀（跟 fndepot / fntermx 等正常应用一致），
-# 缺了会让 trim_nginx 桌面带 cookie 访问时回 404 "Not Found"
-GW_URL="http://\${host}/app/fnmonitor"
-
-# 7a+7b) 定义一个函数，立即跑 psql 修 trim_sac.entry 和 appcenter.app_service
-#    【关键认知 2026-12-13】trim_http_cgi 启动时从 trim_sac.entry 表读注册列表
-#    （不是 appcenter.app_service！），如果 entry 行的 gateway_socket / gateway_prefix
-#    为空，trim_http_cgi 不会注册 /app/fnmonitor 反代 → 桌面点开 404 "Not Found"。
-#
-#    【关键认知 2026-12-13 续】fnOS daemon 会在 install_callback 之后物化 ui/config，
-#    把 entry 表里的 gateway_socket/gateway_prefix 重新写回空值。所以只跑一次 psql 不够，
-#    必须在 install_callback 返回后再延迟跑一次（避开 daemon 物化窗口）。
-fnmon_sync_gateway_db() {
-    sudo -u postgres psql -d trim_sac <<SQL_ENTRY 2>/dev/null || true
-DO \$\$
-BEGIN
-  IF EXISTS (SELECT 1 FROM entry WHERE app_name = '${APP_NAME_DB}' AND service_name = '${LAUNCH}') THEN
-    UPDATE entry SET
-      gateway_socket = '${GW_SOCK}',
-      gateway_prefix = '${GW_PREFIX}'
-    WHERE app_name = '${APP_NAME_DB}' AND service_name = '${LAUNCH}';
-  END IF;
-END
-\$\$;
-SQL_ENTRY
-
-    sudo -u postgres psql -d appcenter <<SQL_SVC 2>/dev/null || true
-DO \$\$
-BEGIN
-  IF EXISTS (SELECT 1 FROM app_service WHERE service_name = '${LAUNCH}') THEN
-    UPDATE app_service SET
-      gateway_socket = '${GW_SOCK}',
-      gateway_prefix = '${GW_PREFIX}',
-      url = '${GW_URL}',
-      default_url = '${GW_URL}'
-    WHERE service_name = '${LAUNCH}';
-  END IF;
-END
-\$\$;
-SQL_SVC
-}
-
-# 立即跑一次（兜底：fnOS 物化 ui/config 时可能漏写 gateway 字段）
-# 根治方案是 server.py 的 open_mode 默认 iframe，让 fnOS 自动物化正确。
-# 这里的 psql 只是双保险，不是主路径。
-fnmon_sync_gateway_db
-
+# fnOS 标准反代机制：manifest 声明 service_port=8777 + ui/config 声明 port:"8777"
+# → fnOS 自动配置 nginx 反代 /app/fnmonitor/ → 127.0.0.1:8777，无需手写 SQL。
 # 7b) 尝试 Python 同步 open_mode / port（config.json 存在时才执行）
 if [ -f "${TRIM_APPDEST}/server.py" ] && [ -f "${TRIM_PKGVAR}/config.json" ]; then
     python3 - <<'PYEOF' 2>/dev/null || true

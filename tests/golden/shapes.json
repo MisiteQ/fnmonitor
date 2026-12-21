@@ -22,6 +22,8 @@
    "fan_driver_probe": "number",
    "history_interval": "number",
    "interval": "number",
+   "ipv6_listen": "number",
+   "lan_tcp_listen": "number",
    "listen_port": "number",
    "monthly_summary_enabled": "number",
    "open_mode": "str",
@@ -157,6 +159,8 @@
    "fan_driver_probe": "number",
    "history_interval": "number",
    "interval": "number",
+   "ipv6_listen": "number",
+   "lan_tcp_listen": "number",
    "monthly_summary_enabled": "number",
    "open_mode": "str",
    "port": "number",
@@ -205,6 +209,10 @@
   "fans": "list",
   "gpu": "list",
   "hardware": "dict",
+  "history_db": {
+   "msg": "str",
+   "ok": "bool"
+  },
   "idrac_slot_state": "str",
   "interval": "number",
   "mem": {

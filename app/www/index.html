@@ -2459,6 +2459,8 @@ const rc = o.raidcard || {};
 });
 const dk = S.docker || o.docker;
 if (dockerOk(dk)) { const stopped = (dk.containers || []).filter(x => !ctrRun(x)); if (stopped.length) add('info', 'docker', `${stopped.length} 个容器未运行`, null, 'docker', stopped.map(x => x.name).sort().join('|')); }
+const hdb = o.history_db || {};
+if (hdb.ok === false) add('warn', 'history_db', `历史数据库不可写：${hdb.msg || '无法打开 monitor.db'}（历史曲线可能只剩一个点）`, null, null, 'warn:history_db:' + String(hdb.msg || '').slice(0, 80));
 const issues = [], ignored = [];
 all.forEach(it => { const ig = Ignore.get(it.key); if (ig && ig.fp === it.fp) ignored.push(it); else { if (ig) { it.changed = true; it.text += ' · 较忽略时有变化'; } issues.push(it); } });
 const level = issues.some(i => i.level === 'crit') ? 'crit' : issues.some(i => i.level === 'warn') ? 'warn' : 'ok';
@@ -5280,6 +5282,8 @@ const SET_SCHEMA = [
 { id: 'service', title: '服务·采集', icon: 'server', desc: '飞牛监控自身的运行方式、采集频率与采集例外项；更短的间隔更实时，也会写入更多数据、占用更多 NAS 资源。', items: [
 Object.assign(cfgItem('port', '服务端口', 'number', { min: 1024, max: 65535, strict: true, hint: () => '1024 – 65535；修改后需在 应用中心 → 飞牛监控 中重启应用生效，并在飞牛防火墙放行新端口' + (S.cfg && +S.cfg.port && S.cfg.listen_port && +S.cfg.listen_port !== +S.cfg.port ? `；当前实际监听 ${esc(S.cfg.listen_port)}（重启后切换）` : '') }), { get: () => S.cfg ? (+S.cfg.port || +S.cfg.listen_port || +location.port || 8777) : undefined }),
 cfgItem('open_mode', '飞牛桌面打开方式', 'seg', { options: [['url', '独立网页'], ['iframe', '飞牛窗口']], help: '点击飞牛桌面「飞牛监控」图标时的打开方式。独立网页：直接在浏览器新标签页打开（完整浏览器能力：全屏 / 下载 / 插件）。飞牛窗口：在 fnOS 桌面内嵌窗口中打开。保存时自动写入桌面入口——刷新飞牛桌面页面（F5）或重新登录后生效；若桌面尚未刷新仍弹出内嵌窗口，窗口内会显示引导页可一键转到浏览器。', hint: () => inIframe ? '当前在飞牛窗口内 · <a href="/" target="_blank" rel="noopener">立即在新标签页打开 ↗</a>' : '' }),
+cfgToggle('ipv6_listen', '允许 IPv6 网络访问', { hint: '默认关闭 · 修改后重启应用生效', help: '开启后服务同时监听 IPv4 与 IPv6 地址。⚠️ 安全风险：若 NAS 的 IPv6 地址可从公网直达，8777 端口将直接暴露在公网，任何人都可尝试访问本服务（务必先设置登录口令，并在路由器防火墙拦截该端口）。仅在你确有通过 IPv6 访问的需要时才开启；局域网 IPv4 直连不受此开关影响。' }),
+cfgToggle('lan_tcp_listen', '局域网端口直连（8777）', { hint: '默认关闭 · 修改后重启应用生效', help: '开启后服务额外监听 TCP 8777 端口，可直接用 http://NAS_IP:8777 在浏览器访问本面板（不经过飞牛统一网关）。⚠️ 注意：关闭时只能从飞牛桌面图标或统一网关 /app/fnmonitor/ 进入；开启后若 NAS 有公网 IP，该端口会暴露在公网，请务必先设置登录口令。' }),
 cfgItem('interval', '实时采集间隔', 'number', { min: 5, max: 3600, unit: '秒', hint: '监控刷新周期，值越小越实时但负载略高' }),
 cfgItem('history_interval', '历史采样间隔', 'number', { min: 60, max: 86400, unit: '秒', hint: '历史趋势每隔多久记录一条，默认 60 秒' }),
 cfgItem('retention_days', '历史保留', 'number', { min: 1, max: 365, unit: '天', hint: '超过保留期的历史数据会自动清理' }),

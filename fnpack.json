@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.36/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.43/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,125 @@
             "is_docker": false,
             "service_port": "",
             "releases": {
+                "2.42.43": {
+                    "changelog": "v2.42.43 修复 Issue #61：历史曲线只剩一个点<br>① 根因：SQLite WAL 模式下 monitor.db-wal/-shm 被其他用户读过一次后属主改变，fnmonitor 用户连库直接「unable to open database file」，写库与查询全部静默失败（server.log 累计 3583 次 traceback 但面板完全无感）<br>② 启动自愈：_init() 连库失败时自动检测 sidecar 属主异常并 os.unlink 删除，SQLite 自动重建<br>③ 不再静默吞错：write()/query() 失败时不再只 traceback 到日志，snapshot 带上 history_db.ok/msg 状态；前端 hero 区出现 warn 提示「历史数据库不可写」，用户不再对着空曲线一头雾水",
+                    "updated_at": "2026-12-21T19:30:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.43/fnmonitor-2.42.43-x86.fpk",
+                            "sha256": "0ed030d7302e44d53c1fa5e37a4ddb737cf4485b3d3e59b4bc54197c249e4848",
+                            "size": 767214
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.43/fnmonitor-2.42.43-arm.fpk",
+                            "sha256": "eda55cae2f206567d7a0fcaafa86471e2cfe26d8413c06cccdd38dddf5ac25aa",
+                            "size": 767225
+                        }
+                    }
+                },
+                "2.42.42": {
+                    "changelog": "v2.42.42 修复「打开方式」切换失效<br>① 根因：升级回调写 sudoers 白名单时硬编码 psql 路径（/usr/bin、/usr/local/bin），部分 fnOS 机型 psql 不在这两个路径导致白名单文件没写出来，运行期非 root 用户跑 psql 被索要密码、切换静默失败<br>② 修复：改为动态探测 psql 真实路径（command -v psql），确保白名单始终能正确生成<br>③ 沿用 2.42.41：回退 fnOS 标准反代机制（service_port=8777 + port:\"8777\"），修复桌面首页 404<br>④ IPv6 监听默认关闭，绑定 0.0.0.0（纯 IPv4）",
+                    "updated_at": "2026-12-21T14:10:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.42/fnmonitor-2.42.42-x86.fpk",
+                            "sha256": "8dc05033a66483e832b9a1661803c7a3cb6d24e92c82ce2607f1b3441663ff5d",
+                            "size": 765563
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.42/fnmonitor-2.42.42-arm.fpk",
+                            "sha256": "48a4122e345894f005c25eac9656c8a42642d43c11400cf3b920deda0c695b1a",
+                            "size": 765566
+                        }
+                    }
+                },
+                "2.42.41": {
+                    "changelog": "v2.42.41 回退 fnOS 标准反代机制（修复桌面首页 404）<br>① 根因：此前为关闭 IPv6 而删除了 manifest service_port 和 ui/config port 字段，导致 fnOS 不知道往哪转发，回退到飞牛桌面首页<br>② 回退标准机制：恢复 service_port=8777 + port:\"8777\"，fnOS 自动配置 nginx 反代 /app/fnmonitor/ → 127.0.0.1:8777，不再需要手写 SQL 修数据库、unix socket 网关、后台重放脚本<br>③ IPv6 合规：服务绑定 0.0.0.0（纯 IPv4），公网 IPv6 不暴露；用户可在设置页主动开启 IPv6 双栈",
+                    "updated_at": "2026-12-21T13:30:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.41/fnmonitor-2.42.41-x86.fpk",
+                            "sha256": "aa1374965778a2746dc9a587a502be1c322bd390121c843671e24992b641c128",
+                            "size": 765317
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.41/fnmonitor-2.42.41-arm.fpk",
+                            "sha256": "f0263e23271b9564abf179d8e52199cc323bfc4d1d5df535cbe6b8596e45f3a4",
+                            "size": 765333
+                        }
+                    }
+                },
+                "2.42.40": {
+                    "changelog": "v2.42.40 紧急修复「升级后打开 fnMonitor 显示成飞牛桌面首页」<br>① 根因：升级后平台把 trim_sac.entry / appcenter.app_service 重置为包默认（gateway_socket/gateway_prefix 被写空），网关找不到本应用的 unix socket，回退到飞牛桌面默认页<br>② 运行期自动修复：应用启动后新增后台修复线程，每 10 秒重试拉齐网关字段（最多 6 次），直到正确反代到本 socket，不再依赖一次性回调<br>③ 回调重放脱离进程组：安装/升级回调的「延迟重放」此前是裸 & 子进程，被 fnOS 在 callback 返回后连坐杀死；改为独立可执行脚本 + nohup + disown，确保平台物化 ui/config 后真正能执行重放",
+                    "updated_at": "2026-12-21T12:30:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.40/fnmonitor-2.42.40-x86.fpk",
+                            "sha256": "24f0c7a90727dbdb65acc5d1c924b87b11814a6e76a83f89915d4dd559d1d0c7",
+                            "size": 768421
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.40/fnmonitor-2.42.40-arm.fpk",
+                            "sha256": "61783c5b5c92dde989cc76d2ec0061fccc698150b11b75636ed6142230bbe47f",
+                            "size": 768427
+                        }
+                    }
+                },
+                "2.42.39": {
+                    "changelog": "v2.42.39 统一网关入口修复（/app/fnmonitor/ 404）+ 局域网 8777 直连开关<br>① 网关 404 根因修复：商店版一旦监听 TCP 8777，fnOS 即把应用判定为「独立端口模式」，物化 ui/config 时强制写 port 字段、不注册 gateway_socket/gateway_prefix → 登录后访问 /app/fnmonitor/ 404。现商店版默认不监听 TCP，仅通过 unix socket 网关对外；删除 manifest 的 service_port/checkport 与 ui/config 的 port 字段，从平台侧根除端口模式误判<br>② 桌面入口数据库修正：trim_sac.entry.url 的 path 统一指向网关前缀 /app/fnmonitor/（无端口）；安装/升级回调在平台物化 ui/config 后延迟 15 秒重放一次，确保 gateway 字段不被写回空值<br>③ 新增「局域网端口直连（8777）」开关（默认关闭）：确需用 http://NAS_IP:8777 直连的用户可在设置页主动开启，重启应用后生效；默认关闭保证安装时平台按网关模式正确注册<br>④ IPv6 监听默认关闭：服务默认只监听 IPv4，避免公网 IPv6 直达暴露端口；设置页新增「允许 IPv6 网络访问」开关（默认关闭，含安全风险提示）",
+                    "updated_at": "2026-12-21T11:00:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.39/fnmonitor-2.42.39-x86.fpk",
+                            "sha256": "148e089fcc351ad27efac927d09148203923197b9e7855f3af0ebfc0b5b0b851",
+                            "size": 767863
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.39/fnmonitor-2.42.39-arm.fpk",
+                            "sha256": "6d7ebef61c88c5b5fc18c1969ef0756c26fb7d9ceb826dbd47ab57dd02dc402c",
+                            "size": 767847
+                        }
+                    }
+                },
+                "2.42.38": {
+                    "changelog": "v2.42.38 统一网关入口修复（/app/fnmonitor/ 404）+ IPv6 默认关闭<br>① 网关 404 根因修复：商店版一旦监听 TCP 8777，fnOS 即把应用判定为「独立端口模式」，物化 ui/config 时强制写 port 字段、不注册 gateway_socket/gateway_prefix → 登录后访问 /app/fnmonitor/ 404。现商店版完全不监听 TCP，仅通过 unix socket 网关对外；删除 manifest 的 service_port/checkport 与 ui/config 的 port 字段，从平台侧根除端口模式误判<br>② 桌面入口数据库修正：trim_sac.entry.url 的 path 统一指向网关前缀 /app/fnmonitor/（无端口）；安装/升级回调在平台物化 ui/config 后延迟 15 秒重放一次，确保 gateway 字段不被写回空值<br>③ IPv6 监听默认关闭：服务默认只监听 IPv4，避免公网 IPv6 直达暴露端口；设置页新增「允许 IPv6 网络访问」开关（默认关闭，含安全风险提示）",
+                    "updated_at": "2026-12-21T10:30:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.38/fnmonitor-2.42.38-x86.fpk",
+                            "sha256": "7826b345161470a105f5535cd86a2aad6a52dca71cb9ba128f1e5958080af147",
+                            "size": 767330
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.38/fnmonitor-2.42.38-arm.fpk",
+                            "sha256": "e63bc8ab26aef951a217d6eca56fab324d7c6934792a2431be0a15413969bcbf",
+                            "size": 767321
+                        }
+                    }
+                },
+                "2.42.37": {
+                    "changelog": "v2.42.37 IPv6 监听默认关闭（应用中心审核合规）<br>① 默认不再监听公网 IPv6：此前服务默认绑定 ::（IPv4+IPv6 双栈），NAS 若有公网 IPv6 地址，8777 端口会直接暴露在公网。现默认只绑定 0.0.0.0（纯 IPv4），局域网 IPv4 直连不受影响<br>② 用户可主动开启 IPv6：设置 → 服务·采集 新增「允许 IPv6 网络访问」开关（默认关闭），开启后才升级为双栈监听；开关说明明确写出安全风险——若 IPv6 可从公网直达，务必先设置登录口令并在路由器防火墙拦截该端口",
+                    "updated_at": "2026-12-19T21:30:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.37/fnmonitor-2.42.37-x86.fpk",
+                            "sha256": "8c137b449e5cbef186cad45124cbdc364f9767ce5ab277e618fe9c9f6f6c9b78",
+                            "size": 768290
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.37/fnmonitor-2.42.37-arm.fpk",
+                            "sha256": "f27c370351e36592427e728f7d3c50899630a02b6af8f9911ed21828f7934d26",
+                            "size": 768320
+                        }
+                    }
+                },
                 "2.42.36": {
                     "changelog": "v2.42.36 商店版统一网关 504 修复 + 飞牛窗口切换落库 + EVO 4 风扇直读权限（PR #60，感谢 @prcyu 实机排查）<br>① 网关 504：socket 服务线程不再受 APPSTORE_MODE 守护，始终启动，TCP 8777 与 unix socket 两条路并存<br>② 飞牛窗口切换落库：安装/升级回调写入 sudoers 白名单（限定 psql 参数与目标库 appcenter/trim_sac），运行期 sync_launcher_db() 真正写库；apply_launcher_entry 不再吞 psql 失败<br>③ EVO 4 风扇/电压：仅 root 回调复制专用 python3 到数据分区并 setcap cap_sys_rawio=ep，cmd/main 优先使用，失败回退系统 python3",
                     "updated_at": "2026-12-19T12:00:00+08:00",

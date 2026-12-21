@@ -24,7 +24,7 @@
       },
       {
         "type": "tips",
-        "helpText": "ℹ️ <b>访问地址：</b>安装完成后，桌面点击「fnMonitor」图标，或浏览器访问 <code>http://NAS_IP:8777</code>"
+        "helpText": "ℹ️ <b>访问方式：</b>安装完成后，在飞牛桌面点击「fnMonitor」图标即可打开面板"
       }
     ]
   }
