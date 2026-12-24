@@ -1037,6 +1037,27 @@ def disk_usage(mountpoint):
         return {"total": 0, "used": 0, "free": 0, "percent": 0.0, "fsid": 0}
 
 
+def _is_ancestor(parent, child):
+    """parent 是否为 child 的上级挂载路径（严格包含，不含自身）。"""
+    if not parent or not child or parent == child:
+        return False
+    return child.startswith(parent.rstrip("/") + "/")
+
+
+def _same_fs_entry(a, b):
+    """判断两个挂载条目的统计值是否指向同一个文件系统。
+
+    fsid 缺失（部分 ZFS dataset / 子卷挂载不提供 f_fsid）时，同一文件系统
+    在 /vol1、/vol1/1000 等多个路径会算出不同的去重 key，导致整池容量被
+    重复累加（应用中心反馈「1000+1000+512+256=3.95T」即此问题）。统计值
+    （总/已用/可用）完全一致且路径互为父子时，视为同一文件系统。
+    """
+    if a.get("fs") != b.get("fs"):
+        return False
+    return (a.get("total"), a.get("used"), a.get("free")) == \
+           (b.get("total"), b.get("used"), b.get("free"))
+
+
 # 伪文件系统（proc/sys/tmpfs/overlay 等，不是磁盘空间）
 _PSEUDO_FS = {
     "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2",
@@ -1081,7 +1102,9 @@ def collect_disks():
         # fnOS btrfs 子卷（/vol1/@appdata、/vol1/@appcenter、/@docker…）与存储池同文件系统
         if "/@" in mp:
             continue
-        if "ro" in (m.get("opts") or []):
+        # 只读挂载默认排除（光盘 / 只读介质）；但存储空间根挂载（/volN）若因故障
+        # 被 remount 成只读，容量仍要统计，否则总容量会凭空少一块。
+        if "ro" in (m.get("opts") or []) and not re.fullmatch(r"/vol\d+", mp):
             continue
         # 休眠保护：statvfs 会向已 STANDBY 的硬盘下发文件系统查询而将其唤醒。
         # 盘休眠时沿用上次活跃时缓存的容量数据，并在条目标记 standby；
@@ -1096,8 +1119,15 @@ def collect_disks():
             if not u["total"] or u["total"] < _MIN_FS_BYTES:
                 continue
             _DISK_USAGE_CACHE[mp] = dict(u)
-        # fsid 为 0（个别文件系统不提供）时回退为设备真实路径，兼容 /dev/mapper 别名
-        key = ("fsid", u["fsid"]) if u["fsid"] else ("dev", os.path.realpath(dev) or dev)
+        # fsid 为 0（个别文件系统不提供，如 ZFS dataset）时回退设备真实路径，
+        # 兼容 /dev/mapper 别名；ZFS 同一池的 dataset 挂载 device 形如
+        # "pool" 或 "pool/dataset"，统一归一为池名，避免整池容量被拆成多份。
+        if u["fsid"]:
+            key = ("fsid", u["fsid"])
+        elif fs == "zfs":
+            key = ("zfs", str(dev).split("/")[0])
+        else:
+            key = ("dev", os.path.realpath(dev) or dev)
         entry = {
             "device": dev, "mount": mp, "fs": fs,
             "total": u["total"], "used": u["used"], "free": u["free"],
@@ -1112,6 +1142,17 @@ def collect_disks():
         seen[key] = entry
         order.append(key)
     disks = [seen[k] for k in order]
+    # 二次去重：fsid 缺失时同一文件系统可能落在不同 key（ZFS dataset、绑定/子卷
+    # 挂载），若统计值一致且路径互为父子，只保留路径最浅的那个挂载点。
+    final = []
+    for d in disks:
+        if any(_same_fs_entry(d, e) and _is_ancestor(e["mount"], d["mount"]) for e in final):
+            continue
+        if any(_same_fs_entry(d, e) and _is_ancestor(d["mount"], e["mount"]) for e in final):
+            final = [e for e in final
+                     if not (_same_fs_entry(d, e) and _is_ancestor(d["mount"], e["mount"]))]
+        final.append(d)
+    disks = final
     disks.sort(key=lambda d: -d["total"])
     return disks
 
@@ -1253,11 +1294,20 @@ def collect_disks_detail(prev=None, with_temps=True, with_states=True):
         _walk_mounts(blk, mount_paths)
         used = 0
         total = 0
+        picked = []
         for mp in mount_paths:
             m = mounts.get(mp)
-            if m:
-                used += m["used"]
-                total += m["total"]
+            if not m:
+                continue
+            # 同一文件系统被挂到多个路径（/vol1 与 /vol1/1000 等）只累加一次；
+            # 同一个路径被 lsblk 在设备树里重复列出时也只算一次。
+            if mp in picked or any(
+                    _same_fs_entry(m, mounts[p])
+                    and (_is_ancestor(mp, p) or _is_ancestor(p, mp)) for p in picked):
+                continue
+            picked.append(mp)
+            used += m["used"]
+            total += m["total"]
         percent = round(used / total * 100, 1) if total else 0.0
         state = states.get(name, "unknown")
         old = prev_by.get(name) or {}
@@ -6406,7 +6456,10 @@ def _threshold_issues(snap, th, cpu_sustained):
         add(lv, "temp", "CPU 温度%s（%d℃）" % ("过高" if lv == "crit" else "偏高",
                                                 int((snap.get("temp") or {}).get("cpu"))))
     pool_pct = float(snap.get("disk_total") or 0)
-    for d in snap.get("disks") or []:
+    # 逐盘判定必须取物理盘明细（disks_detail 才有 name/temp/health/SMART 计数）；
+    # snap["disks"] 是文件系统列表，没有这些字段，此前这里静默跳过全部盘，
+    # 导致「单盘温度 / SMART / 单盘容量」阈值推送永远不会触发。
+    for d in (snap.get("disks_detail") or snap.get("disks") or []):
         if not isinstance(d, dict) or not d.get("name"):
             continue
         if d.get("standby") or d.get("state") == "standby":
@@ -7023,7 +7076,9 @@ def notify_report_collect(snapshot, data_dir, cfg, extra=None, vms_monitor=None)
                 continue
             size_bytes = d.get("size")
             if size_bytes:
-                size_gb = round(size_bytes / 1024 / 1024 / 1024, 1)
+                # 与界面 F.dsize 同口径（十进制 GB/TB），否则同一块盘在推送报告里
+                # 显示 931.3G、在面板里显示 1000GB，用户会认为容量统计错了。
+                size_gb = round(size_bytes / 1e9, 1)
             else:
                 size_gb = d.get("size_gb") or 0
             temp = d.get("temp")
@@ -7050,8 +7105,9 @@ def notify_report_collect(snapshot, data_dir, cfg, extra=None, vms_monitor=None)
         if "disk" in mods:
             payload["disk"] = {"count": len(disk_list), "disks": disk_list,
                                "total_percent": round(snap.get("disk_total", 0) or 0, 1),
-                               "used_tb": round((snap.get("disk_used") or 0) / 1024 / 1024 / 1024 / 1024, 2),
-                               "size_tb": round((snap.get("disk_size") or 0) / 1024 / 1024 / 1024 / 1024, 2)}
+                               # 十进制口径，与面板显示的 TB 完全一致
+                               "used_tb": round((snap.get("disk_used") or 0) / 1e12, 2),
+                               "size_tb": round((snap.get("disk_size") or 0) / 1e12, 2)}
         if "smart" in mods:
             bad = [d for d in disk_list if str(d.get("health", "")).lower() in ("crit", "故障", "warn", "留意")]
             payload["smart"] = {"total": len(disk_list), "bad": len(bad),
@@ -12561,7 +12617,9 @@ class Collector(threading.Thread):
         # 「存储总使用」口径：fnOS 存储池挂载在 /vol1、/vol2…，与系统盘是不同文件系统；
         # 存在存储池时只统计存储池（与 fnOS 存储页一致，避免系统小分区混入），
         # 没有存储池（开发机/普通 Linux）时回退为全部本地磁盘。
-        pools = [d for d in disks if re.match(r"^/vol\d+($|/)", d["mount"])]
+        # 必须是存储空间根挂载点（/vol1），不能把 /vol1/1000 这类子卷/dataset 挂载
+        # 也算进来——否则同一个存储空间的容量会被重复累加，总容量虚高。
+        pools = [d for d in disks if re.fullmatch(r"/vol\d+", d["mount"])]
         scope = pools if pools else disks
         used_all = sum(d["used"] for d in scope)
         total_all = sum(d["total"] for d in scope)

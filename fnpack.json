@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.43/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.44/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,23 @@
             "is_docker": false,
             "service_port": "",
             "releases": {
+                "2.42.44": {
+                    "changelog": "v2.42.44 修复存储空间容量统计不准确（1000GB+1000GB+512GB+256GB 却显示 3.95T）<br>① 根因：fnOS 存储空间除 /vol1 外还有 /vol1/1000 等子卷/dataset 挂载，ZFS dataset 不提供 fsid，同一文件系统被算成多个 → 整池容量重复累加<br>② 去重：fsid 缺失时按 ZFS 池名归一 + 父子路径统计值一致时二次去重，存储池判定改为只认 /vol1 这类根挂载点<br>③ 单盘温度 / SMART / 单盘容量阈值推送此前遍历错字段从未触发，改取物理盘明细<br>④ 推送报告容量单位改为十进制，与面板一致（此前 1000GB 盘显示 931.3G）<br>⑤ 单盘容量累加去重，存储池只读挂载（故障 remount-ro）仍统计容量",
+                    "updated_at": "2026-12-24T17:00:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.44/fnmonitor-2.42.44-x86.fpk",
+                            "sha256": "59d885cabd230df4e629312b2030b2d10e0b9fd27ef21077e2b32e014e6a8f0a",
+                            "size": 768492
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.44/fnmonitor-2.42.44-arm.fpk",
+                            "sha256": "8688dbff1d6ef02b0596bcb24274452ae8b2b08b9bf13f3cbe37cd3262eceaec",
+                            "size": 768495
+                        }
+                    }
+                },
                 "2.42.43": {
                     "changelog": "v2.42.43 修复 Issue #61：历史曲线只剩一个点<br>① 根因：SQLite WAL 模式下 monitor.db-wal/-shm 被其他用户读过一次后属主改变，fnmonitor 用户连库直接「unable to open database file」，写库与查询全部静默失败（server.log 累计 3583 次 traceback 但面板完全无感）<br>② 启动自愈：_init() 连库失败时自动检测 sidecar 属主异常并 os.unlink 删除，SQLite 自动重建<br>③ 不再静默吞错：write()/query() 失败时不再只 traceback 到日志，snapshot 带上 history_db.ok/msg 状态；前端 hero 区出现 warn 提示「历史数据库不可写」，用户不再对着空曲线一头雾水",
                     "updated_at": "2026-12-21T19:30:00+08:00",

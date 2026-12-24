@@ -1,5 +1,5 @@
 appname=fnmonitor.appstore
-version=2.42.43
+version=2.42.44
 display_name=fnMonitor
 desc="""<b>fnOS 系统监控面板</b>：实时监控 CPU、内存、磁盘、网络、温度、功耗与 GPU，Docker 容器资源占用，端口占用与内置应用统计，支持历史趋势记录与数据持久化。<br><br>🏠 总览仪表盘（系统资源 + 硬盘 + 趋势合并一页）| 🐳 Docker · 端口 | 🖥 虚拟机 | ⚙️ 设置"""
 platform=x86
@@ -15,4 +15,4 @@ desktop_uidir=ui
 desktop_applaunchname=fnmonitor.appstore.Application
 micro_app=true
 disable_authorization_path=false
-changelog=① 修复 Issue #61：历史曲线只剩一个点——SQLite WAL 模式下 monitor.db-wal/-shm 被其他用户读过一次后属主改变，fnmonitor 用户连库直接「unable to open database file」，写库与查询全部静默失败（server.log 累计 3583 次 traceback 但面板完全无感）。启动时自动检测 sidecar 属主异常并 unlink 重建（自愈）；write()/query() 失败时不再静默吞掉，snapshot 带上 history_db.ok/msg 状态，前端 hero 区出现 warn 提示「历史数据库不可写」，用户不再对着空曲线一头雾水。<br><br>② 沿用 2.42.42：动态探测 psql 路径、修复「打开方式」切换失效、回退 fnOS 标准反代机制、IPv6 默认关闭。
+changelog=① 修复「存储空间容量统计不准确」（应用中心反馈：4 块盘 1000GB+1000GB+512GB+256GB 却显示 3.95T）：fnOS 存储空间除 /vol1 外还有 /vol1/1000 等子卷/dataset 挂载，ZFS dataset 不提供 fsid 导致同一文件系统被算成多个，整池容量重复累加。现按池名归一 + 父子路径二次去重，存储池判定改为只认 /vol1 这类根挂载点。<br><br>② 修复单盘温度 / SMART / 单盘容量阈值推送从未触发（取错字段，一直遍历文件系统列表）。<br><br>③ 推送报告容量单位改为十进制，与面板显示一致（此前 1000GB 盘在报告里显示 931.3G）。<br><br>④ 单盘容量累加去重（同一文件系统 / 重复挂载路径只算一次）；存储池只读挂载（故障 remount-ro）仍统计容量。<br><br>⑤ 沿用 2.42.43：Issue #61 历史曲线只剩一个点（WAL sidecar 自愈 + history_db 状态提示）。
