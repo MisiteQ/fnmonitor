@@ -285,6 +285,7 @@ dd .diag-link { margin: 0; height: 24px; }
 .ch-group[data-ch="feishu"] .ch-name::before { background: #3370ff; }
 .ch-group[data-ch="bark"] .ch-name::before { background: #ff7a00; }
 .ch-group[data-ch="pushplus"] .ch-name::before { background: #f5a623; }
+.ch-group[data-ch="wxpusher"] .ch-name::before { background: #16966b; }
 .ch-group[data-ch="webhook"] .ch-name::before { background: #8e44ad; }
 .ch-group[data-ch="wecom_app"] .ch-name::before { background: #00d4b4; }
 /* 高级配置折叠 */

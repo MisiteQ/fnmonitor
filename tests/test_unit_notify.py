@@ -155,6 +155,89 @@ class NotifyCfgTest(unittest.TestCase):
         self.assertEqual(cfg["channels"][0]["config"]["template"], "**{title}**\n{content}")
 
 
+class WxPusherTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.spt = "SPT_demo_only"
+        self.ch = {"id": "ch_wxp", "type": "wxpusher", "enabled": 1, "config": {"spt": self.spt}}
+        patch = mock.patch.object(srv.http.client, "HTTPSConnection")
+        self.https = patch.start()
+        self.addCleanup(patch.stop)
+        self.conn = self.https.return_value
+        self.resp = self.conn.getresponse.return_value
+        self.resp.status = 200
+        self.resp.read.return_value = b'{"code":1000,"data":[{"code":1000}]}'
+
+    def test_secret_and_test_button(self):
+        cfg, err = srv.notify_save(self.dir, {"channels": [self.ch]})
+        self.assertEqual(err, "")
+        pub = srv.notify_public(cfg)
+        self.assertTrue(pub["channels"][0]["config"]["spt_set"])
+        self.assertNotIn(self.spt, json.dumps(pub))
+        self.ch["config"]["spt"] = ""
+        cfg, err = srv.notify_save(self.dir, {"channels": [self.ch]})
+        self.assertEqual(err, "")
+        self.assertEqual(cfg["channels"][0]["config"]["spt"], self.spt)
+        self.assertTrue(srv.notify_test(self.dir, "ch_wxp")["ok"])
+        self.conn.request.assert_called_once()
+
+    def test_dispatch_only_sends_generic_text_by_default(self):
+        ok, res = srv._notify_send_all_raw({"channels": [self.ch]}, "demo-nas", "192.0.2.5")
+        self.assertTrue(ok and res["ch_wxp"]["ok"])
+        self.https.assert_called_once_with("wxpusher.zjiecode.com", timeout=15)
+        args, kwargs = self.conn.request.call_args
+        self.assertEqual(args, ("POST", "/api/send/message/simple-push"))
+        self.assertEqual(json.loads(kwargs["body"]), {
+            "spt": self.spt, "contentType": 1, "content": "飞牛监控有新通知，请打开面板查看。"})
+        self.conn.close.assert_called_once()
+
+    def test_template_is_opt_in(self):
+        self.ch["config"]["template"] = "通知：{title}"
+        self.assertTrue(srv.notify_wxpusher_send(self.ch, "测试", "详情")[0])
+        self.assertEqual(json.loads(self.conn.request.call_args.kwargs["body"])["content"], "通知：测试")
+
+    def test_invalid_spt_never_connects(self):
+        for value in ("", "AT_demo", "SPT_a SPT_b", ["SPT_demo_only"]):
+            self.ch["config"]["spt"] = value
+            self.assertTrue(srv.notify_save(self.dir, {"channels": [self.ch]})[1])
+            self.assertFalse(srv.notify_wxpusher_send(self.ch, "", "")[0])
+        self.https.assert_not_called()
+
+    def test_no_redirect_or_sensitive_error(self):
+        self.resp.status = 307
+        self.assertFalse(srv.notify_wxpusher_send(self.ch, "", "")[0])
+        self.conn.request.assert_called_once()
+        self.resp.read.assert_not_called()
+        self.conn.request.side_effect = TimeoutError(self.spt)
+        ok, err = srv.notify_wxpusher_send(self.ch, "", "")
+        self.assertFalse(ok)
+        self.assertNotIn(self.spt, err)
+
+    def test_oversized_or_unreadable_response(self):
+        self.resp.read.return_value = b"x" * 65537
+        self.assertFalse(srv.notify_wxpusher_send(self.ch, "", "")[0])
+        self.resp.read.assert_called_once_with(65537)
+        self.https.side_effect = OSError(self.spt)
+        ok, err = srv.notify_wxpusher_send(self.ch, "", "")
+        self.assertFalse(ok)
+        self.assertNotIn(self.spt, err)
+
+    def test_reject_unconfirmed_responses(self):
+        for raw in (b'invalid', b'[]', b'{"code":1000,"data":[]}',
+                    b'{"code":1000,"data":[{"code":1000},{"code":1000}]}',
+                    b'{"code":1000,"success":false,"data":[{"code":1000}]}',
+                    b'{"code":1000,"data":[{"code":1000,"success":false}]}',
+                    b'{"code":1000,"data":[{"code":1001,"msg":"SPT_demo_only"}]}',
+                    b'{"code":1001,"msg":"SPT_demo_only","data":[{"code":1000}]}'):
+            with self.subTest(raw=raw):
+                self.resp.read.return_value = raw
+                ok, err = srv.notify_wxpusher_send(self.ch, "", "")
+                self.assertFalse(ok)
+                self.assertNotIn(self.spt, err)
+
+
 class NotifyStateTest(unittest.TestCase):
     """状态机：同一状态只发一次；同档计数上涨也发；失败不落状态；恢复补发一条。"""
 

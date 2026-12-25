@@ -43,6 +43,7 @@ import threading
 import time
 import traceback
 import xml.etree.ElementTree as ET
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import urllib.parse
@@ -4867,6 +4868,7 @@ NOTIFY_CHANNEL_TYPE_LABELS = {
     "feishu": "飞书群机器人",
     "bark": "Bark",
     "pushplus": "PushPlus",
+    "wxpusher": "WxPusher",
     "webhook": "通用Webhook",
     "wecom_app": "企业微信应用",
 }
@@ -4883,6 +4885,7 @@ NOTIFY_CHANNEL_CONFIG_DEFAULTS = {
     "bark": {"url": "", "icon": "", "sound": "", "group": "", "jump_url": "", "template": ""},
     "pushplus": {"token": "", "channel": "wechat", "template": "txt", "topic": "", "option": "",
                  "msg_template": ""},
+    "wxpusher": {"spt": "", "template": ""},
     "webhook": {"url": "", "method": "POST", "content_type": "json", "headers": "", "body": ""},
     "wecom_app": {"corp_id": "", "corp_secret": "", "agent_id": "",
                   "to_user": "@all", "to_party": "", "to_tag": "", "msg_type": "text",
@@ -4898,6 +4901,7 @@ NOTIFY_CHANNEL_SECRET_KEYS = {
     "feishu": ["url", "secret"],
     "bark": ["url"],
     "pushplus": ["token"],
+    "wxpusher": ["spt"],
     "webhook": ["url"],
     "wecom_app": ["corp_secret"],
 }
@@ -4911,6 +4915,7 @@ NOTIFY_CHANNEL_SEND_FUNCS = {
     "feishu": "notify_feishu_send",
     "bark": "notify_bark_send",
     "pushplus": "notify_pushplus_send",
+    "wxpusher": "notify_wxpusher_send",
     "webhook": "notify_webhook_send",
     "wecom_app": "notify_wecom_app_send",
 }
@@ -5273,6 +5278,9 @@ def notify_save(data_dir, data, cur=None):
         elif ctype == "sct":
             if not c.get("key"):
                 return cfg, "%s 已开启但缺少 SendKey" % (ch.get("name") or "Server酱")
+        elif ctype == "wxpusher":
+            if not _wxpusher_spt(c):
+                return cfg, "请填写以 SPT_ 开头的 WxPusher 个人推送令牌"
         elif ctype in ("wechat", "dingtalk", "feishu", "bark", "pushplus", "webhook"):
             key_field = "url" if ctype != "pushplus" else "token"
             if not c.get(key_field):
@@ -5639,6 +5647,53 @@ def notify_pushplus_send(ch, subject, body):
     if j.get("code") == 200:
         return True, ""
     return False, str(j.get("msg") or raw[:80] or "未知错误")
+
+
+def _wxpusher_spt(config):
+    value = config.get("spt")
+    if isinstance(value, str) and re.fullmatch(r"SPT_[a-zA-Z0-9_-]+", value.strip()):
+        return value.strip()
+    return ""
+
+
+def notify_wxpusher_send(ch, subject, body):
+    """单人推送。默认只提示查看面板，用户可通过模板明确选择要发送的内容。"""
+    config = ch.get("config") or {}
+    spt = _wxpusher_spt(config)
+    if not spt:
+        return False, "请填写以 SPT_ 开头的 WxPusher 个人推送令牌"
+    template = str(config.get("template") or "").strip()
+    content = _notify_render_body(template, subject, body) if template else "飞牛监控有新通知，请打开面板查看。"
+    payload = {"spt": spt, "contentType": 1, "content": content}
+    # 单次 HTTPS POST，不跟随重定向，响应和异常中可能含令牌，不回传原文。
+    limit = 64 * 1024
+    try:
+        with closing(http.client.HTTPSConnection("wxpusher.zjiecode.com", timeout=15)) as conn:
+            conn.request("POST", "/api/send/message/simple-push",
+                         body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                         headers={"Content-Type": "application/json; charset=utf-8"})
+            resp = conn.getresponse()
+            if resp.status != 200:
+                return False, "WxPusher 请求失败（HTTP %d）" % resp.status
+            raw = resp.read(limit + 1)
+    except (OSError, http.client.HTTPException):
+        return False, "WxPusher 连接失败，请检查网络"
+    if len(raw) > limit:
+        return False, "WxPusher 响应过大"
+    try:
+        result = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False, "WxPusher 响应格式错误"
+
+    def accepted(item):
+        return isinstance(item, dict) and item.get("code") == 1000 and item.get("success", True) is True
+
+    if not accepted(result):
+        return False, "WxPusher 未接受请求，请检查个人推送令牌"
+    data = result.get("data")
+    if not isinstance(data, list) or len(data) != 1 or not accepted(data[0]):
+        return False, "WxPusher 未接受个人推送"
+    return True, ""
 
 
 def _notify_parse_headers(raw):
