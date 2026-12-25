@@ -596,6 +596,9 @@ function renderNotify(card) {
       { key: 'topic', label: '群组编码', type: 'text', mono: true, placeholder: '群组 topic', advanced: true },
       { key: 'option', label: '渠道配置', type: 'text', mono: true, placeholder: '渠道配置编码', advanced: true, hint: 'webhook/cp/mail/qq 渠道需填' },
     ]},
+    wxpusher: { color: '#16966b', fields: [
+      { key: 'spt', label: '个人推送令牌', type: 'password', secret: true, mono: true, placeholder: 'SPT_…', hint: '在 WxPusher 获取个人推送令牌。默认只提醒查看面板，使用标题或正文占位符会将对应内容发送到 WxPusher。' },
+    ]},
     webhook: { color: '#8e44ad', fields: [
       { key: 'url', label: 'Webhook 地址', type: 'password', secret: true, mono: true, placeholder: 'https://your-server.com/webhook', hint: '默认 POST JSON {title, content}，可在下方自定义' },
       { key: 'method', label: '请求方法', type: 'seg', options: [['POST', 'POST'], ['GET', 'GET'], ['PUT', 'PUT']], advanced: true },
@@ -615,7 +618,7 @@ function renderNotify(card) {
   };
   const TPL_HINT = '留空用默认格式。可用占位符：{title}=告警标题，{content}=告警正文，{text}=正文别名，{time}=当前时间';
   const TYPE_LABELS = { mail: '邮件', sct: 'Server酱', wechat: '企业微信群机器人', dingtalk: '钉钉群机器人',
-    feishu: '飞书群机器人', bark: 'Bark', pushplus: 'PushPlus', webhook: '通用 Webhook', wecom_app: '企业微信应用' };
+    feishu: '飞书群机器人', bark: 'Bark', pushplus: 'PushPlus', wxpusher: 'WxPusher', webhook: '通用 Webhook', wecom_app: '企业微信应用' };
   // 状态：channels 是可变数组，每项 {id,type,name,enabled,config:{...}}
   let f = { channels: [], hw_enabled: 0, hw_time: '08:00', notify_title_prefix: '飞牛监控',
     notify_dnd_enabled: 0, notify_dnd_start: '23:00', notify_dnd_end: '08:00', notify_minimal: 0,
@@ -990,7 +993,7 @@ function renderNotify(card) {
       // 保存后清空本地的保密字段值（后端不回传，留空表示不修改）
       f.channels.forEach(c => {
         const secrets = { mail: ['password'], sct: ['key'], wechat: ['url'], dingtalk: ['url', 'secret'],
-          feishu: ['url'], bark: ['url'], pushplus: ['token'], webhook: ['url'], wecom_app: ['corp_secret'] }[c.type] || [];
+          feishu: ['url'], bark: ['url'], pushplus: ['token'], wxpusher: ['spt'], webhook: ['url'], wecom_app: ['corp_secret'] }[c.type] || [];
         secrets.forEach(s => { c.config[s] = ''; });
       });
       renderAll();
