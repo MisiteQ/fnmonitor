@@ -2218,7 +2218,7 @@ def _probe_disk_power_state(name):
 
     smartctl -n standby 优先：-n standby 使 smartctl 在盘处于 STANDBY 时直接
     退出（rc=2）而不下发任何会唤醒硬盘的 SMART 命令；hdparm -C（CHECK POWER
-    MODE，只查询状态不改变电源状态）作为兜底。
+    MODE，只查询状态不改变电源状态）仅在没有 smartctl 时作为兜底。
     返回 "standby" | "active/idle" | "unknown"。
     """
     global _DISK_PROBE_UNAVAILABLE_TS
@@ -2233,16 +2233,36 @@ def _probe_disk_power_state(name):
     if smartctl_bin:
         out, rc = run_cmd([smartctl_bin, "-n", "standby", "-i", dev], timeout=4)
         up = (out or "").upper()
-        if "STANDBY" in up or "SLEEP" in up:
+        # 打开设备失败（非 root 权限不足 / 设备不存在）返回的错误文本不含电源状态，
+        # 不能当成休眠，也不能因此回退 hdparm（issue #69）。
+        open_err = bool(re.search(
+            r"OPEN DEVICE.*FAILED|PERMISSION DENIED|OPERATION NOT PERMITTED|"
+            r"NO SUCH (?:FILE|DEVICE)|DEVICE NOT FOUND", up))
+        if not open_err and (
+                ("STANDBY" in up or "SLEEP" in up)
+                and (rc == 2 or "IN STANDBY MODE" in up or "DEVICE IS IN STANDBY" in up
+                     or "DEVICE IS IN SLEEP" in up)):
             return "standby"
-        if rc == 0 and ("ACTIVE" in up or "IDLE" in up or "MODEL" in up or "SERIAL" in up):
+        # 输出明确给出活动状态即判定 active/idle（部分 USB 桥会附带非 0 退出码警告，
+        # 旧逻辑要求 rc==0 会漏判并掉进 hdparm 误报 standby）。
+        if not open_err and ("ACTIVE" in up or "IDLE" in up):
             return "active/idle"
+        if rc == 0 and not open_err and ("MODEL" in up or "SERIAL" in up):
+            return "active/idle"
+        # smartctl 存在但读取失败：电源状态未知，绝不交给 hdparm 猜——
+        # 部分 USB 硬盘盒对 hdparm -C 会误报 "drive state is: standby"（issue #69）。
+        return "unknown"
     if hdparm_bin:
         out, rc = run_cmd([hdparm_bin, "-C", dev], timeout=3)
         low = (out or "").lower()
-        if rc == 0 and ("standby" in low or "sleeping" in low):
+        # USB 桥 SG_IO / sense data 异常时 hdparm 也会输出 standby，不能采信
+        if "sg_io" in low or "bad/missing sense data" in low or "failed" in low:
+            return "unknown"
+        if rc == 0 and ("drive state is:  standby" in low or "drive state is: standby" in low
+                        or "drive state is:  sleeping" in low or "drive state is: sleeping" in low):
             return "standby"
-        if rc == 0 and ("active" in low or "idle" in low):
+        if rc == 0 and ("drive state is:  active" in low or "drive state is: active" in low
+                        or "drive state is:  idle" in low or "drive state is: idle" in low):
             return "active/idle"
     return "unknown"
 
@@ -4234,6 +4254,8 @@ def smart_detail(dev):
     # "Smartctl open device ... failed: Permission denied"，若一律当休眠，
     # 权限不足的盘（issue #69 USB 盘）会一直显示「休眠」。
     up = out.upper()
+    if re.search(r"OPEN DEVICE.*FAILED|PERMISSION DENIED|OPERATION NOT PERMITTED", up):
+        return {}
     if "STANDBY" in up or "SLEEP" in up:
         return {"standby": True}
     if rc != 0 or not out.strip():

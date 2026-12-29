@@ -17,7 +17,7 @@
             "categories": [
                 "系统工具"
             ],
-            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.45/ICON_256.PNG",
+            "icon_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.46/ICON_256.PNG",
             "readme_url": "https://raw.githubusercontent.com/MisiteQ/fnmonitor/main/README.md",
             "bug_report_url": "https://github.com/MisiteQ/fnmonitor/issues",
             "maintainer": "Misite齊",
@@ -27,6 +27,23 @@
             "is_docker": false,
             "service_port": "",
             "releases": {
+                "2.42.46": {
+                    "changelog": "v2.42.46 继续修复 Issue #69：USB 外接硬盘误标休眠 / 未挂载<br>① 根因：非 root 权限不足时 smartctl 探测失败会回退 hdparm，部分 USB 硬盘盒对 hdparm -C 误报 standby，并被容量统计当成休眠而跳过挂载点<br>② 探测加固：smartctl 存在时不再回退 hdparm，仅在 smartctl 不可用时才用 hdparm，忽略 SG_IO / bad/missing sense data 等异常输出；打开设备失败不再判休眠，输出明确 ACTIVE/IDLE 时即使退出码非 0 也判活动<br>③ 权限持久化：安装/升级回调新增 udev 规则持久化块设备 ACL（sd*/nvme*/sr*），重启或 USB 外接硬盘重插后仍可读取 SMART",
+                    "updated_at": "2026-12-29T16:00:00+08:00",
+                    "os_min_version": "1.2.0",
+                    "packages": {
+                        "x86": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.46/fnmonitor-2.42.46-x86.fpk",
+                            "sha256": "7b56b7177be64d9087f171a84b1719c8b259ecbca50463dab34b00f0c77a7ec7",
+                            "size": 773307
+                        },
+                        "arm": {
+                            "download_url": "https://github.com/MisiteQ/fnmonitor/releases/download/2.42.46/fnmonitor-2.42.46-arm.fpk",
+                            "sha256": "414c252894c96debec9a6815318aca8c10b3240a0124571a699ecad1c23fb1b1",
+                            "size": 773299
+                        }
+                    }
+                },
                 "2.42.45": {
                     "changelog": "v2.42.45 Issue 批量修复 + WxPusher 推送渠道（感谢 @cicdworker 贡献 PR #67）<br>① 修复 USB 盘 SMART 读取失败误判「休眠」（#69）：仅当 smartctl 输出明确含 STANDBY/SLEEP 才标记休眠，权限或打开失败不再误报<br>② 修复桌面入口数据库被旧网关字段污染后不自动复位（#64）：清空 gateway_socket/gateway_prefix，复位 app_service.url/default_url 与 trim_sac.entry.url；安装/升级回调补齐 PATH 与 visudo 绝对路径兜底<br>③ 保留「独立网页」打开方式（#62）：升级/重启按 config.json 的 open_mode 回写 ui/config，不再回退 iframe；自动打开新标签页成功时不再多弹引导卡片<br>④ 内置应用媒体库数据库无读取权限时明确提示并提供 setfacl 命令（#65）<br>⑤ 新增 WxPusher 个人推送渠道（PR #67）：支持 SPT 令牌，默认仅提醒查看面板，可用模板自定义内容<br>⑥ HP 机型自动加载 hp-wmi-sensors（#68）",
                     "updated_at": "2026-12-29T12:00:00+08:00",

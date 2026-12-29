@@ -95,6 +95,26 @@ if command -v setfacl >/dev/null 2>&1; then
     #     由设置页诊断提示用户在 NAS SSH 手动执行 setfacl（权限显式授予，透明可控）。
     #     自动修复既可能因安装时序（先装 fnmonitor 后装影视库）失效，
     #     也容易在官方审核中被质疑越权读取第三方应用数据。
+
+    # 4d) 块设备 ACL 持久化（Issue #69）：上面的 setfacl 只在安装/升级时执行一次，
+    #     机器重启或 USB 外接硬盘重新插拔后设备节点重建，ACL 会丢失，非 root 的
+    #     fnmonitor 用户读 smartctl 直接 Permission denied。用 udev 规则让每次
+    #     块设备出现时自动补回 fnmonitor 的读写 ACL。
+    _setfacl_bin="$(command -v setfacl 2>/dev/null || true)"
+    if [ -n "$_setfacl_bin" ] && [ -d /etc/udev/rules.d ]; then
+        _acl_rule="/etc/udev/rules.d/99-fnmonitor-dev-acl.rules"
+        cat > "${_acl_rule}" <<UDEV
+# fnmonitor: persist fnmonitor rw ACL on block devices (lost on reboot / USB replug)
+SUBSYSTEM=="block", ACTION=="add|change", KERNEL=="sd[a-z]", RUN+="${_setfacl_bin} -m g:${APP_USER}:rw /dev/%k"
+SUBSYSTEM=="block", ACTION=="add|change", KERNEL=="sd[a-z][a-z]", RUN+="${_setfacl_bin} -m g:${APP_USER}:rw /dev/%k"
+SUBSYSTEM=="block", ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", RUN+="${_setfacl_bin} -m g:${APP_USER}:rw /dev/%k"
+SUBSYSTEM=="block", ACTION=="add|change", KERNEL=="sr[0-9]", RUN+="${_setfacl_bin} -m g:${APP_USER}:rw /dev/%k"
+UDEV
+        chmod 0644 "${_acl_rule}" 2>/dev/null || true
+        command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules 2>/dev/null || true
+        unset _acl_rule
+    fi
+    unset _setfacl_bin
 fi
 
 # 4c) Intel/AMD RAPL 功耗传感器（powercap 子系统）

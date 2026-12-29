@@ -6,6 +6,7 @@
 - 两块独立的盘（/ 与 /home）不能被误合并。
 """
 import unittest
+from unittest import mock
 
 from fnm_support import load_server
 
@@ -69,6 +70,74 @@ class CollectDisksDedupTest(unittest.TestCase):
              _m("/vol1", "/dev/mapper/trim_a-0", "btrfs")],
             {"/mnt/tiny": _u(0.1, 0, 7), "/vol1": _u(1000, 400, 111)})
         self.assertEqual([d["mount"] for d in disks], ["/vol1"])
+
+
+class DiskPowerProbeTest(unittest.TestCase):
+    """issue #69：非 root 权限不足 / USB 桥误报时不能把活动盘判成 standby。"""
+
+    SMARTCTL = "/usr/sbin/smartctl"
+    HDPARM = "/usr/sbin/hdparm"
+
+    def setUp(self):
+        self.srv = load_server()
+        self.srv._DISK_TOOLS_CACHE.clear()
+
+    def tearDown(self):
+        self.srv._DISK_TOOLS_CACHE.clear()
+
+    def _probe(self, returns, tools):
+        calls = []
+
+        def fake_run(cmd, timeout=10):
+            calls.append(cmd[0])
+            for prefix, val in returns:
+                if cmd[0] == prefix:
+                    return val
+            return ("", -1)
+
+        with mock.patch.object(self.srv.shutil, "which", side_effect=lambda n: tools.get(n)), \
+                mock.patch.object(self.srv, "run_cmd", side_effect=fake_run):
+            res = self.srv._probe_disk_power_state("sdb")
+        return res, calls
+
+    def test_active_even_with_nonzero_rc(self):
+        res, calls = self._probe(
+            [(self.SMARTCTL, ("Model Family: Seagate\nPower mode is: ACTIVE or IDLE\n", 4))],
+            {"smartctl": self.SMARTCTL, "hdparm": self.HDPARM})
+        self.assertEqual(res, "active/idle")
+        self.assertEqual(calls, [self.SMARTCTL])
+
+    def test_permission_denied_does_not_fall_back_to_hdparm(self):
+        # 非 root 打开失败 + hdparm 在 USB 硬盘盒上误报 standby，必须判 unknown
+        res, calls = self._probe(
+            [(self.SMARTCTL, ("Smartctl open device: /dev/sdb failed: Permission denied\n", 2)),
+             (self.HDPARM, ("/dev/sdb:\n drive state is:  standby\n", 0))],
+            {"smartctl": self.SMARTCTL, "hdparm": self.HDPARM})
+        self.assertEqual(res, "unknown")
+        self.assertNotIn(self.HDPARM, calls)
+
+    def test_explicit_standby(self):
+        res, _ = self._probe(
+            [(self.SMARTCTL, ("Device is in STANDBY mode, exit(2)\n", 2))],
+            {"smartctl": self.SMARTCTL})
+        self.assertEqual(res, "standby")
+
+    def test_hdparm_only_when_smartctl_missing(self):
+        res, _ = self._probe(
+            [(self.HDPARM, ("/dev/sdb:\n drive state is:  active/idle\n", 0))],
+            {"hdparm": self.HDPARM})
+        self.assertEqual(res, "active/idle")
+        res, _ = self._probe(
+            [(self.HDPARM, ("/dev/sdb:\n drive state is:  standby\n", 0))],
+            {"hdparm": self.HDPARM})
+        self.assertEqual(res, "standby")
+
+    def test_hdparm_sg_io_false_standby_ignored(self):
+        res, _ = self._probe(
+            [(self.HDPARM, ("/dev/sdb:\n SG_IO: bad/missing sense data\n"
+                            " drive state is:  standby\n", 0))],
+            {"hdparm": self.HDPARM})
+        self.assertEqual(res, "unknown")
 
 
 if __name__ == "__main__":
