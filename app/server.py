@@ -7743,10 +7743,10 @@ def notify_report_schedule(data_dir, config, snapshot, vms_monitor=None, db=None
         return False
 
 
-def notify_test(data_dir, channel="all"):
+def notify_test(data_dir, channel="all", *, single=False):
     """设置页「发送测试」：发一条样例消息验证单个渠道。
 
-    channel 传渠道 id（channels 里的 id）就只发那一条；传 "all" 发全部已启用渠道。
+    渠道卡片传 single=True，仅测试已保存的指定渠道。旧调用保留批量测试与回退行为。
     """
     cfg = notify_load(data_dir)
     channels = cfg.get("channels") or []
@@ -7754,7 +7754,7 @@ def notify_test(data_dir, channel="all"):
     label_map = {cid: lab for cid, lab, _fn in NOTIFY_CHANNELS}
     send_fn_map = {cid: fn_name for cid, _l, fn_name in NOTIFY_CHANNELS}
 
-    if ch_id == "all":
+    if ch_id == "all" and not single:
         want = [c for c in channels if c.get("enabled")]
         if not want:
             return {"ok": False, "error": "请先开启任一通知渠道并保存",
@@ -7762,7 +7762,10 @@ def notify_test(data_dir, channel="all"):
     else:
         target = next((c for c in channels if c.get("id") == ch_id), None)
         if target is None:
-            # 渠道 id 不存在（可能已被删除），回退到全部已启用渠道
+            if single:
+                return {"ok": False, "error": "未找到该渠道，请先保存通知配置或刷新页面后再测试",
+                        "channels": {}, "channel": ch_id}
+            # 兼容旧调用：渠道 id 不存在时回退到全部已启用渠道
             want = [c for c in channels if c.get("enabled")]
             if not want:
                 return {"ok": False, "error": "未找到该渠道，且没有已启用的渠道",
@@ -15470,7 +15473,8 @@ class MonitorApp:
     def api_notify_test(self, data):
         """立刻发一条测试消息。channel 传渠道 id，只测该渠道；不传测全部已启用渠道。"""
         ch = data.get("channel") if isinstance(data, dict) else ""
-        return notify_test(self.data_dir, ch)
+        single = isinstance(data, dict) and data.get("single") is True
+        return notify_test(self.data_dir, ch, single=single)
 
     def api_notify_report_test(self, data):
         """立刻发一条定时推送报告（测试用），用当前采集快照组装。"""
