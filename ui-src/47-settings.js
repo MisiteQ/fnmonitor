@@ -824,7 +824,7 @@ function renderNotify(card) {
   async function testChannel(ch, btn, msg) {
     btn.disabled = true; setText(msg, '发送中…');
     try {
-      const j = await API.post('/api/notify/test', { channel: ch.id });
+      const j = await API.post('/api/notify/test', { channel: ch.id, single: true });
       if (j && j.ok) {
         setText(msg, '已发送');
         toast((ch.name || TYPE_LABELS[ch.type] || '渠道') + ' 测试消息已发出', { icon: 'check', ms: 5000 });

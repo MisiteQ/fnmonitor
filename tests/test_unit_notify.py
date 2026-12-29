@@ -475,6 +475,24 @@ class NotifyTestEndpointTest(unittest.TestCase):
         self.assertIn("关闭", r["error"])
         self.assertFalse(mail.called)
 
+    def test_single_channel_requires_saved_id(self):
+        self._both()
+        app = mock.Mock(data_dir=self.dir)
+        with mock.patch.object(srv, "notify_mail_send", return_value=(True, "")) as mail, \
+                mock.patch.object(srv, "notify_sct_send", return_value=(True, "")) as sct:
+            for ch_id in ("ch_new", "", "all"):
+                with self.subTest(channel=ch_id):
+                    r = srv.MonitorApp.api_notify_test(app, {"channel": ch_id, "single": True})
+                    self.assertFalse(r["ok"])
+                    self.assertIn("保存", r["error"])
+                    self.assertEqual(r["channels"], {})
+            mail.assert_not_called()
+            sct.assert_not_called()
+            r = srv.MonitorApp.api_notify_test(app, {"channel": "ch_sct", "single": True})
+            self.assertTrue(r["ok"])
+            mail.assert_not_called()
+            sct.assert_called_once()
+
     def test_unknown_channel_falls_back_to_all(self):
         self._both()
         with mock.patch.object(srv, "notify_mail_send", return_value=(True, "")), \
