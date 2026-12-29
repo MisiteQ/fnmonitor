@@ -3,15 +3,15 @@
 # fnMonitor
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-2.42.44-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.42.45-blue">
   <img alt="fnOS" src="https://img.shields.io/badge/fnOS-x86%20%7C%20arm64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-orange">
 </p>
 
-飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（企业微信 / 钉钉 / 飞书 / Bark / PushPlus / 企业微信应用 / Webhook 共 7 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
+飞牛 fnOS 系统监控应用（FPK 原生应用）：实时监控 **CPU / 内存 / 磁盘 / 网络 / 温度 / 功耗 / GPU**，支持 Docker 容器管理、端口占用、硬盘 SMART、历史趋势与提醒阈值，深浅色 + 5 种主色。**流量统计模块**（整机 / 网卡 / 容器上下行流量、今日 / 本月累计、容器流量排行、CSV 导出）与**功耗统计模块**（实时瓦数 + kWh 耗电量 + 电费估算，无 RAPL 时自动回退 TDP 估算模型，CSV 导出）。**📢 通知推送系统**（邮件 / Server酱 / 企业微信 / 钉钉 / 飞书 / Bark / PushPlus / WxPusher / 企业微信应用 / Webhook 共 10 渠道，自定义模板 + 勿扰时段 + 极简推送）与**定时推送报告**（时 / 天 / 周 / 月 / 自定义间隔，17+ 模块 Markdown 汇总）。**🖥 fnOS 事件监控巡检**（主日志库 / 备份任务库 / 影视库 / 相册库 / 音乐库 / Docker Socket / SSH journal / WAN IP 变更共 8 类数据源，异步推送 + 独立开关）。**⚠️ 阈值警告推送**（8 类指标越限 / 升级 / 恢复全链路通知）。**📋 推送历史**（SQLite 分页存储，筛选 + JSON 详情）。纯 Python 标准库 + 单文件前端，**零第三方依赖、完全离线可用**，数据仅保存在本机。
 
-- 当前版本：**v2.42.44**
-- 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）、**[prcyu](https://github.com/prcyu)**（FN EVO 4 / IT8613E 风扇与电压寄存器直读）
+- 当前版本：**v2.42.45**
+- 作者：**Misite齊** · 贡献者：**[iqiuzixuan](https://github.com/iqiuzixuan)**（新界面、虚拟机、安全加固、回归测试）、**[ttkl9559-cell](https://github.com/ttkl9559-cell)**（SAS 硬盘 SMART、硬盘巡检与告警、iDRAC 带外监控）、**[mhduiy](https://github.com/mhduiy)**（硬盘温度刷新与 SMART 温度显示一致性修复）、**[prcyu](https://github.com/prcyu)**（FN EVO 4 / IT8613E 风扇与电压寄存器直读）、**[cicdworker](https://github.com/cicdworker)**（WxPusher 个人推送渠道）
 - 适用平台：fnOS **x86 + arm64**（最低系统版本 1.2.0）
 - 访问方式：飞牛桌面点击 **fnMonitor** 图标（统一网关 `/app/fnmonitor/`）；自分发版另支持 `http://<NAS_IP>:8777` 直连
 - 运行身份：**fnmonitor（非 root）**——特权操作（modprobe / setfacl / setcap / psql）仅在安装/升级回调中以 root 一次性完成，长期运行进程降权到包用户
@@ -65,7 +65,7 @@
 
 ### 方式二：手动安装 FPK
 
-1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.44-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.44-arm.fpk`（飞牛 ARM 机型）
+1. 到 [Releases](https://github.com/MisiteQ/fnmonitor/releases) 下载对应架构的 fpk：`fnmonitor-2.42.45-x86.fpk`（Intel/AMD）或 `fnmonitor-2.42.45-arm.fpk`（飞牛 ARM 机型）
 2. 飞牛 OS → **应用中心** → 左下角 **手动安装** → 选择 fpk 文件
 3. 安装后在飞牛桌面点击 **fnMonitor** 图标即可打开面板（统一网关入口 `/app/fnmonitor/`）
 
@@ -161,12 +161,14 @@ fnmonitor 不直接接管 USB，而是只读 fnOS「UPS 电源管理」已经启
 - 感谢 **[ttkl9559-cell](https://github.com/ttkl9559-cell)**：贡献 SAS/SCSI 硬盘 SMART 解析（增长缺陷表、不可纠正错误计数）、硬盘后台巡检与邮件/Server酱告警、iDRAC Redfish 带外监控（PR [#17](https://github.com/MisiteQ/fnmonitor/pull/17) / [#18](https://github.com/MisiteQ/fnmonitor/pull/18) / [#19](https://github.com/MisiteQ/fnmonitor/pull/19)）
 - 感谢 **[mhduiy](https://github.com/mhduiy)**：修复主页硬盘温度不刷新与 SMART 温度显示不一致问题——定位并修正温度缓存命中后仍续期导致温度永不重读、兼容 NVMe hwmon 目录布局，并统一同盘温度显示口径（PR [#26](https://github.com/MisiteQ/fnmonitor/pull/26)）
 - 感谢 **[prcyu](https://github.com/prcyu)**：实机排查飞牛 FN EVO 4（ITE IT8613E）风扇与电压读不到的问题，定位 SuperIO 监控寄存器（LDN4 基址+5）并提交寄存器直读方案，让该机型 hwmon 永远为空的问题从根上解决（PR [#51](https://github.com/MisiteQ/fnmonitor/pull/51)，Issue [#46](https://github.com/MisiteQ/fnmonitor/issues/46)）
+- 感谢 **[cicdworker](https://github.com/cicdworker)**：贡献 WxPusher 个人推送渠道（SPT 令牌校验、单人推送接口与设置页接入，PR [#67](https://github.com/MisiteQ/fnmonitor/pull/67)）
 - 感谢 **[Sunanang](https://github.com/Sunanang)** 及其项目 **[FNMessageBots](https://github.com/Sunanang/FNMessageBots)**：本项目通知推送系统与定时报告的多平台通知架构思路参考了 FNMessageBots 的日志推送实现
 
 ## 📋 版本历史
 
 | 版本      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v2.42.45 | **🩺 Issue 批量修复 · WxPusher 推送渠道**（感谢 [@cicdworker](https://github.com/cicdworker) 贡献 PR [#67](https://github.com/MisiteQ/fnmonitor/pull/67)）<br><br>① **🩺 修复 USB 盘 SMART 读取失败误判「休眠」**（[#69](https://github.com/MisiteQ/fnmonitor/issues/69)）：非 root 权限不足时 smartctl 打开设备失败同样 exit 2，此前一律当休眠；现仅当输出明确含 STANDBY / SLEEP 才标记休眠，权限或打开失败不再误报<br>② **🗄 修复桌面入口数据库被旧网关字段污染后不自动复位**（[#64](https://github.com/MisiteQ/fnmonitor/issues/64)）：同步时清空 `gateway_socket` / `gateway_prefix` 残留，并将 `app_service.url/default_url` 复位为 `http://${host}:<端口>/`、`trim_sac.entry.url` 复位为根路径 + 端口；安装 / 升级回调补齐 PATH 与 visudo 绝对路径兜底，确保 sudoers 白名单 / ACL / setcap 落盘<br>③ **🖥 保留「独立网页」打开方式**（[#62](https://github.com/MisiteQ/fnmonitor/issues/62)）：升级 / 重启后按 `config.json` 的 `open_mode` 回写 ui/config，不再被包默认 iframe 覆盖；自动打开新标签页成功时不再多弹引导卡片<br>④ **📊 内置应用媒体库权限提示**（[#65](https://github.com/MisiteQ/fnmonitor/issues/65)）：数据库存在但无读取权限时明确提示并提供 setfacl 命令，不再笼统显示「未找到数据库」<br>⑤ **📢 新增 WxPusher 个人推送渠道**（PR [#67](https://github.com/MisiteQ/fnmonitor/pull/67)）：支持 SPT 个人推送令牌校验，默认仅提醒查看面板，可用模板自定义推送内容<br>⑥ **🌡 HP 机型加载 hp-wmi-sensors**（[#68](https://github.com/MisiteQ/fnmonitor/issues/68)）：安装 / 升级自动加载驱动，改善风扇 / 温度传感器识别 |
 | v2.42.44 | **💾 修复「存储空间容量统计不准确」**（应用中心反馈：4 块盘 1000GB+1000GB+512GB+256GB 却显示 3.95T）<br><br>① **根因**：fnOS 存储空间除 `/vol1` 外还有 `/vol1/1000` 等子卷 / dataset 挂载，ZFS dataset 不提供 fsid，同一文件系统被算成多个 → 整池容量重复累加；② **去重**：fsid 缺失时按 ZFS 池名归一 + 父子路径统计值一致时二次去重，存储池判定改为只认 `/vol1` 这类根挂载点；③ **阈值推送**：单盘温度 / SMART / 单盘容量此前遍历错字段（文件系统列表）从未触发，改取物理盘明细；④ **报告单位**：推送报告容量改十进制，与面板一致（此前 1000GB 盘显示 931.3G）；⑤ 单盘容量累加去重，存储池只读挂载（故障 remount-ro）仍统计容量 |
 | v2.42.43 | **🗄 修复 Issue #61：历史曲线只剩一个点**<br><br>① **根因**：SQLite WAL 模式下 `monitor.db` 依赖同目录的 `-wal` / `-shm` 侧文件；它们被其他用户读过一次后属主变成那个用户，fnmonitor 用户连库直接报「unable to open database file」，写库与查询全部静默失败（server.log 累计 3583 次 traceback 但面板完全无感）<br>② **启动自愈**：`_init()` 连库失败时自动检测 sidecar 属主异常并 `os.unlink` 删除，SQLite 自动重建（`localdata` 目录属主是 fnmonitor，unlink 同目录文件允许）<br>③ **不再静默吞错**：`write()` / `query()` 失败时不再只 `traceback.print_exc()`，snapshot 带上 `history_db.ok` / `history_db.msg` 状态；前端 hero 区出现 warn 提示「历史数据库不可写」，用户不再对着空曲线一头雾水 |
 | v2.42.41 | **🌐 回退 fnOS 标准反代机制（修复桌面首页 404）**<br><br>① **根因**：此前为关闭 IPv6 而删除了 manifest `service_port` 和 ui/config `port` 字段，导致 fnOS 不知道往哪转发，回退到飞牛桌面首页<br>② **回退标准机制**：恢复 `service_port=8777` + `port:"8777"`，fnOS 自动配置 nginx 反代 `/app/fnmonitor/` → `127.0.0.1:8777`，不再需要手写 SQL 修数据库、unix socket 网关、后台重放脚本<br>③ **IPv6 合规**：服务绑定 `0.0.0.0`（纯 IPv4），公网 IPv6 不暴露；用户可在设置页主动开启 IPv6 双栈 |

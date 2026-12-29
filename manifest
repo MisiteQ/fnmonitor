@@ -1,5 +1,5 @@
 appname=fnmonitor.appstore
-version=2.42.44
+version=2.42.45
 display_name=fnMonitor
 desc="""<b>fnOS 系统监控面板</b>：实时监控 CPU、内存、磁盘、网络、温度、功耗与 GPU，Docker 容器资源占用，端口占用与内置应用统计，支持历史趋势记录与数据持久化。<br><br>🏠 总览仪表盘（系统资源 + 硬盘 + 趋势合并一页）| 🐳 Docker · 端口 | 🖥 虚拟机 | ⚙️ 设置"""
 platform=x86
@@ -15,4 +15,4 @@ desktop_uidir=ui
 desktop_applaunchname=fnmonitor.appstore.Application
 micro_app=true
 disable_authorization_path=false
-changelog=① 修复「存储空间容量统计不准确」（应用中心反馈：4 块盘 1000GB+1000GB+512GB+256GB 却显示 3.95T）：fnOS 存储空间除 /vol1 外还有 /vol1/1000 等子卷/dataset 挂载，ZFS dataset 不提供 fsid 导致同一文件系统被算成多个，整池容量重复累加。现按池名归一 + 父子路径二次去重，存储池判定改为只认 /vol1 这类根挂载点。<br><br>② 修复单盘温度 / SMART / 单盘容量阈值推送从未触发（取错字段，一直遍历文件系统列表）。<br><br>③ 推送报告容量单位改为十进制，与面板显示一致（此前 1000GB 盘在报告里显示 931.3G）。<br><br>④ 单盘容量累加去重（同一文件系统 / 重复挂载路径只算一次）；存储池只读挂载（故障 remount-ro）仍统计容量。<br><br>⑤ 沿用 2.42.43：Issue #61 历史曲线只剩一个点（WAL sidecar 自愈 + history_db 状态提示）。
+changelog=v2.42.45<br>① 修复非 root 权限不足时 USB 盘 / 硬盘 SMART 读取失败被误判为「休眠」（issue #69）：仅当 smartctl 明确返回 STANDBY/SLEEP 才标记休眠，权限或打开失败不再误报休眠。<br>② 修复桌面入口数据库被旧版网关字段污染后不会复位（issue #64）：同步时清空 gateway_socket/gateway_prefix 残留，并把 app_service.url/default_url 复位为 http://${host}:<端口>/、trim_sac.entry.url 复位为根路径 + 端口；安装/升级回调补齐 PATH 与 visudo 绝对路径兜底，确保 sudoers 白名单 / ACL / setcap 落盘。<br>③ 保留用户选择的「独立网页」打开方式（issue #62）：升级/重启后不再被包默认 iframe 覆盖；自动打开新标签页成功时不再多弹引导卡片。<br>④ 内置应用（相册 / 影视 / 音乐）媒体库数据库无读取权限时明确提示并给出 setfacl 命令（issue #65），不再笼统显示「未找到数据库」。<br>⑤ 新增 WxPusher 个人推送渠道（PR #67，感谢 @cicdworker）：支持 SPT 个人推送令牌、默认仅提醒查看面板，并可用模板自定义推送内容。<br>⑥ HP 机型安装/升级自动加载 hp-wmi-sensors（issue #68），改善风扇 / 温度传感器识别。<br><br>v2.42.44<br>① 修复「存储空间容量统计不准确」（应用中心反馈：4 块盘 1000GB+1000GB+512GB+256GB 却显示 3.95T）：fnOS 存储空间除 /vol1 外还有 /vol1/1000 等子卷/dataset 挂载，ZFS dataset 不提供 fsid 导致同一文件系统被算成多个，整池容量重复累加。现按池名归一 + 父子路径二次去重，存储池判定改为只认 /vol1 这类根挂载点。<br><br>② 修复单盘温度 / SMART / 单盘容量阈值推送从未触发（取错字段，一直遍历文件系统列表）。<br><br>③ 推送报告容量单位改为十进制，与面板显示一致（此前 1000GB 盘在报告里显示 931.3G）。<br><br>④ 单盘容量累加去重（同一文件系统 / 重复挂载路径只算一次）；存储池只读挂载（故障 remount-ro）仍统计容量。<br><br>⑤ 沿用 2.42.43：Issue #61 历史曲线只剩一个点（WAL sidecar 自愈 + history_db 状态提示）。

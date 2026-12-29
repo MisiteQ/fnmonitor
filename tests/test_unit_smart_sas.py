@@ -234,10 +234,25 @@ class RegressionNvmeTest(unittest.TestCase):
 
 class EdgeCaseTest(unittest.TestCase):
     def test_standby_not_woken(self):
-        # smartctl -n standby 在休眠盘上 exit 2，必须原样上报 standby
+        # smartctl -n standby 在休眠盘上 exit 2 且 stdout 明确打印 STANDBY，必须原样上报 standby
+        with mock.patch.object(srv, "is_linux", return_value=True), \
+                mock.patch.object(srv, "run_cmd",
+                                 return_value=("Device is in STANDBY mode, exit(2)\n", 2)):
+            self.assertEqual(srv.smart_detail("sdb"), {"standby": True})
+
+    def test_permission_denied_is_not_standby(self):
+        # issue #69：非 root 缺权限时 smartctl 打开设备失败也 exit 2，
+        # 不能误判成休眠（USB 盘一直显示「休眠」）
+        with mock.patch.object(srv, "is_linux", return_value=True), \
+                mock.patch.object(srv, "run_cmd",
+                                 return_value=("Smartctl open device: /dev/sdb failed: Permission denied\n", 2)):
+            self.assertEqual(srv.smart_detail("sdb"), {})
+
+    def test_empty_rc2_is_not_standby(self):
+        # 空输出 + exit 2 无法证明是休眠（也可能是打开/权限失败），不冒充休眠
         with mock.patch.object(srv, "is_linux", return_value=True), \
                 mock.patch.object(srv, "run_cmd", return_value=("", 2)):
-            self.assertEqual(srv.smart_detail("sdb"), {"standby": True})
+            self.assertEqual(srv.smart_detail("sdb"), {})
 
     def test_empty_output(self):
         with mock.patch.object(srv, "is_linux", return_value=True), \
@@ -379,7 +394,8 @@ class SmartDetailCacheTest(unittest.TestCase):
         # 休眠结果（{"standby": True}）不进缓存：盘随时可能被系统唤醒，
         # 缓存 standby 会让唤醒后 5 分钟内面板一直停在休眠空态
         with mock.patch.object(srv, "is_linux", return_value=True), \
-                mock.patch.object(srv, "run_cmd", return_value=("", 2)) as rc:
+                mock.patch.object(srv, "run_cmd",
+                                 return_value=("Device is in STANDBY mode, exit(2)\n", 2)) as rc:
             srv._SMART_CACHE.clear()
             a = srv.smart_detail_cached("sdz")
             b = srv.smart_detail_cached("sdz")

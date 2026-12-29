@@ -9,10 +9,17 @@ APP_USER="${TRIM_USERNAME:-fnmonitor}"
 # 与 manifest / install_callback / upgrade_callback 保持一致：商店版包名是 fnmonitor.appstore
 APP_NAME="${TRIM_APPNAME:-fnmonitor.appstore}"
 
-# 1) 内核驱动：it87 / nct6775（风扇/温度传感器）。已加载时 modprobe 是 no-op，幂等安全。
+# 回调环境 PATH 可能极简（只有 /usr/bin 之类），补齐常见系统路径，
+# 否则 command -v visudo/setfacl/setcap/psql 落空 → sudoers 白名单/ACL/setcap
+# 静默不落盘（issue #64 追加）。
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+# 1) 内核驱动：it87 / nct6775 / hp-wmi-sensors（风扇/温度传感器）。已加载时 modprobe 是 no-op，幂等安全。
 if [ "$(uname -m 2>/dev/null | grep -cE 'x86_64|i686|i386')" = "1" ]; then
     modprobe -q it87 2>/dev/null || true
     modprobe -q nct6775 2>/dev/null || true
+    # HP 机器（issue #68）：pwm/温度走 hp-wmi-sensors
+    modprobe -q hp-wmi-sensors 2>/dev/null || true
 fi
 
 # 2) nf_conntrack + acct（用于「排除内网流量」）。已加载则跳过。
@@ -124,6 +131,34 @@ chown -R "${APP_USER}:${APP_USER}" "${TRIM_PKGVAR}" 2>/dev/null || true
 #    应用自身的 ui/config 已由 fnOS 解包到 $APP_DEST/ui/config，
 #    此处把它复制到 fnOS 的各应用注册目录。
 SRC_UI_CFG="${TRIM_APPDEST}/ui/config"
+# 6a) 先把用户已选的打开方式写进待分发的 ui/config（Issue #62）。
+#     包里的默认值是 type=iframe，直接覆盖会把用户选的「独立网页」重置回内嵌：
+#     运行期非 root 写不了系统路径，应用中心随后按这份 iframe 重建入口表，
+#     表现为设置白选、桌面永远内嵌打开。这里只读 config.json 的 open_mode，
+#     非法/缺失一律回落 iframe（与包默认一致），端口等其它字段不动。
+if [ -f "$SRC_UI_CFG" ] && [ -f "${TRIM_PKGVAR}/config.json" ] && command -v python3 >/dev/null 2>&1; then
+    python3 - "$SRC_UI_CFG" "${TRIM_PKGVAR}/config.json" <<'PYEOF' 2>/dev/null || true
+import json, sys
+ui_path, cfg_path = sys.argv[1], sys.argv[2]
+try:
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        mode = str((json.load(f) or {}).get("open_mode") or "").lower()
+except Exception:
+    mode = ""
+if mode not in ("iframe", "url"):
+    mode = "iframe"
+try:
+    with open(ui_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    for entry in (data.get(".url") or {}).values():
+        if isinstance(entry, dict):
+            entry["type"] = mode
+    with open(ui_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=4)
+except Exception:
+    pass
+PYEOF
+fi
 if [ -f "$SRC_UI_CFG" ]; then
     for dst in \
         "/var/apps/${APP_NAME}/ui/config" \
@@ -166,8 +201,15 @@ if [ -d /etc/sudoers.d ]; then
     done
     if [ -s "${SUDOERS_PSQL}.tmp" ]; then
         chmod 0440 "${SUDOERS_PSQL}.tmp"
-        # visudo 校验通过才替换，避免写坏 sudoers 导致 sudo 全局失效
-        if command -v visudo >/dev/null 2>&1 && visudo -c -f "${SUDOERS_PSQL}.tmp" >/dev/null 2>&1; then
+        # visudo 校验通过才替换，避免写坏 sudoers 导致 sudo 全局失效。
+        # 回调 PATH 不可靠，候选绝对路径兜底。
+        _visudo="$(command -v visudo 2>/dev/null || true)"
+        if [ -z "$_visudo" ]; then
+            for _c in /usr/sbin/visudo /usr/bin/visudo /sbin/visudo; do
+                [ -x "$_c" ] && _visudo="$_c" && break
+            done
+        fi
+        if [ -n "$_visudo" ] && "$_visudo" -c -f "${SUDOERS_PSQL}.tmp" >/dev/null 2>&1; then
             mv -f "${SUDOERS_PSQL}.tmp" "${SUDOERS_PSQL}"
         else
             rm -f "${SUDOERS_PSQL}.tmp"
@@ -176,6 +218,7 @@ if [ -d /etc/sudoers.d ]; then
         rm -f "${SUDOERS_PSQL}.tmp"
     fi
 fi
+unset _visudo _c
 unset _psql_candidates _p
 
 # fnOS 标准反代机制：manifest 声明 service_port=8777 + ui/config 声明 port:"8777"
@@ -192,7 +235,9 @@ try:
         with open(cfg_path, "r", encoding="utf-8") as f:
             cfg = json.load(f)
     mode = str(cfg.get("open_mode") or "").lower() or None
-    port = int(cfg.get("port") or 0)
+    # config 里 port=0 表示自动选择，实际监听固定为 manifest 的 service_port
+    # （8777）。直接写 0 会让桌面入口拼出 :0 的死链，这里统一回落 8777。
+    port = int(cfg.get("port") or 0) or 8777
     import server
     server.sync_launcher_db(mode=mode, port=port)
 except Exception:

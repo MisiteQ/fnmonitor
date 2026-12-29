@@ -43,6 +43,7 @@ import threading
 import time
 import traceback
 import xml.etree.ElementTree as ET
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import urllib.parse
@@ -4227,13 +4228,15 @@ def smart_detail(dev):
     # -n standby：盘处于 STANDBY 时 smartctl 直接 exit(2)、不执行任何命令，
     # 从而不会唤醒休眠硬盘；此处明确返回 standby 标记供调用方复用上一次结果
     out, rc = run_cmd(["smartctl", "-n", "standby", "-i", "-H", "-A", "/dev/" + dev], timeout=8)
-    # 先判 exit(2)：smartctl -n standby 命中休眠盘时执行 exit(2)，stdout 可能完全为空，
-    # 若先判空输出就会把「休眠」误判成「读取失败」
-    if rc == 2 or "STANDBY" in out.upper() or "SLEEP" in out.upper():
+    # 先判休眠：smartctl -n standby 命中休眠盘时 exit(2) 并在 stdout 明确打印
+    # "Device is in STANDBY mode, exit(2)"（部分版本写 SLEEP）。不能只看 rc==2：
+    # 设备打开失败（非 root 缺权限 / 设备不存在）同样 exit(2)，stdout 是
+    # "Smartctl open device ... failed: Permission denied"，若一律当休眠，
+    # 权限不足的盘（issue #69 USB 盘）会一直显示「休眠」。
+    up = out.upper()
+    if "STANDBY" in up or "SLEEP" in up:
         return {"standby": True}
-    if not out.strip():
-        return {}
-    if rc != 0:
+    if rc != 0 or not out.strip():
         return {}
     d = {"health": "未知"}
     for line in out.splitlines():
@@ -4867,6 +4870,7 @@ NOTIFY_CHANNEL_TYPE_LABELS = {
     "feishu": "飞书群机器人",
     "bark": "Bark",
     "pushplus": "PushPlus",
+    "wxpusher": "WxPusher",
     "webhook": "通用Webhook",
     "wecom_app": "企业微信应用",
 }
@@ -4883,6 +4887,7 @@ NOTIFY_CHANNEL_CONFIG_DEFAULTS = {
     "bark": {"url": "", "icon": "", "sound": "", "group": "", "jump_url": "", "template": ""},
     "pushplus": {"token": "", "channel": "wechat", "template": "txt", "topic": "", "option": "",
                  "msg_template": ""},
+    "wxpusher": {"spt": "", "template": ""},
     "webhook": {"url": "", "method": "POST", "content_type": "json", "headers": "", "body": ""},
     "wecom_app": {"corp_id": "", "corp_secret": "", "agent_id": "",
                   "to_user": "@all", "to_party": "", "to_tag": "", "msg_type": "text",
@@ -4898,6 +4903,7 @@ NOTIFY_CHANNEL_SECRET_KEYS = {
     "feishu": ["url", "secret"],
     "bark": ["url"],
     "pushplus": ["token"],
+    "wxpusher": ["spt"],
     "webhook": ["url"],
     "wecom_app": ["corp_secret"],
 }
@@ -4911,6 +4917,7 @@ NOTIFY_CHANNEL_SEND_FUNCS = {
     "feishu": "notify_feishu_send",
     "bark": "notify_bark_send",
     "pushplus": "notify_pushplus_send",
+    "wxpusher": "notify_wxpusher_send",
     "webhook": "notify_webhook_send",
     "wecom_app": "notify_wecom_app_send",
 }
@@ -5273,6 +5280,9 @@ def notify_save(data_dir, data, cur=None):
         elif ctype == "sct":
             if not c.get("key"):
                 return cfg, "%s 已开启但缺少 SendKey" % (ch.get("name") or "Server酱")
+        elif ctype == "wxpusher":
+            if not _wxpusher_spt(c):
+                return cfg, "请填写以 SPT_ 开头的 WxPusher 个人推送令牌"
         elif ctype in ("wechat", "dingtalk", "feishu", "bark", "pushplus", "webhook"):
             key_field = "url" if ctype != "pushplus" else "token"
             if not c.get(key_field):
@@ -5639,6 +5649,53 @@ def notify_pushplus_send(ch, subject, body):
     if j.get("code") == 200:
         return True, ""
     return False, str(j.get("msg") or raw[:80] or "未知错误")
+
+
+def _wxpusher_spt(config):
+    value = config.get("spt")
+    if isinstance(value, str) and re.fullmatch(r"SPT_[a-zA-Z0-9_-]+", value.strip()):
+        return value.strip()
+    return ""
+
+
+def notify_wxpusher_send(ch, subject, body):
+    """单人推送。默认只提示查看面板，用户可通过模板明确选择要发送的内容。"""
+    config = ch.get("config") or {}
+    spt = _wxpusher_spt(config)
+    if not spt:
+        return False, "请填写以 SPT_ 开头的 WxPusher 个人推送令牌"
+    template = str(config.get("template") or "").strip()
+    content = _notify_render_body(template, subject, body) if template else "飞牛监控有新通知，请打开面板查看。"
+    payload = {"spt": spt, "contentType": 1, "content": content}
+    # 单次 HTTPS POST，不跟随重定向，响应和异常中可能含令牌，不回传原文。
+    limit = 64 * 1024
+    try:
+        with closing(http.client.HTTPSConnection("wxpusher.zjiecode.com", timeout=15)) as conn:
+            conn.request("POST", "/api/send/message/simple-push",
+                         body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                         headers={"Content-Type": "application/json; charset=utf-8"})
+            resp = conn.getresponse()
+            if resp.status != 200:
+                return False, "WxPusher 请求失败（HTTP %d）" % resp.status
+            raw = resp.read(limit + 1)
+    except (OSError, http.client.HTTPException):
+        return False, "WxPusher 连接失败，请检查网络"
+    if len(raw) > limit:
+        return False, "WxPusher 响应过大"
+    try:
+        result = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False, "WxPusher 响应格式错误"
+
+    def accepted(item):
+        return isinstance(item, dict) and item.get("code") == 1000 and item.get("success", True) is True
+
+    if not accepted(result):
+        return False, "WxPusher 未接受请求，请检查个人推送令牌"
+    data = result.get("data")
+    if not isinstance(data, list) or len(data) != 1 or not accepted(data[0]):
+        return False, "WxPusher 未接受个人推送"
+    return True, ""
 
 
 def _notify_parse_headers(raw):
@@ -10256,14 +10313,56 @@ def _find_dbs(root, secs=4):
     return dbs
 
 
+def _media_db_fix_cmd(db_path):
+    """生成第三方应用媒体库的 ACL 授权命令（只展示给用户，运行期绝不自动执行）。
+
+    授权需要 root，且第三方应用重启时 chmod 会把 ACL mask 重置，装一次也保不住，
+    因此这里只产出提示文案（对应 cmd/_priv_init.sh 4b 里 2026-12-14 的决策）。
+    """
+    try:
+        import pwd
+        user = pwd.getpwuid(os.geteuid()).pw_name
+    except Exception:
+        user = os.environ.get("TRIM_USERNAME") or "fnmonitor"
+    d = os.path.dirname(db_path)
+    qd = '"%s"' % d.replace('"', '\\"')
+    qf = '"%s"' % db_path.replace('"', '\\"')
+    # 目录给 rwx：WAL 模式的库只读打开也要在同目录建 -shm；文件给 r--。
+    return ("sudo setfacl -m u:%s:rwx,m::rwx %s && "
+            "sudo setfacl -m u:%s:r--,m::r-- %s" % (user, qd, user, qf))
+
+
+def _db_err_kind(msg):
+    """把 SQLite 异常归类成 denied（权限）或 error（其它）。"""
+    low = (msg or "").lower()
+    if any(k in low for k in ("readonly database", "unable to open database",
+                              "permission", "access", "authorization", "denied")):
+        return "denied"
+    return "error"
+
+
 def _read_app_db_stats(db_path):
-    """只读打开 SQLite，自适应统计媒体条目数。返回 (count, total_bytes) 或 None。"""
+    """只读打开 SQLite，自适应统计媒体条目数。
+
+    返回 dict（Issue #65）：count（int|None）/ size / state / error / path。
+    state: ok=读到条目 / empty=库在但没匹配到表 / denied=有库但当前用户读不到 /
+           missing=库不存在 / error=其它异常。
+    原来所有异常都 return None，界面一律显示「未找到可读取的媒体库数据库」，
+    把「ACL 被第三方应用 chmod 700 重置掉」误导成「没装库」。
+    """
+    res = {"count": None, "size": 0, "state": "missing", "error": "", "path": db_path}
     if not os.path.exists(db_path):
-        return None
+        return res
+    if not os.access(db_path, os.R_OK):
+        res["state"] = "denied"
+        res["error"] = "当前用户对数据库文件没有读权限"
+        return res
     try:
         conn = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=5)
-    except Exception:
-        return None
+    except Exception as e:
+        res["state"] = _db_err_kind(str(e))
+        res["error"] = str(e)[:200]
+        return res
     try:
         cur = conn.cursor()
         cur.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -10297,9 +10396,23 @@ def _read_app_db_stats(db_path):
                     total = 0
             if cnt and (best is None or cnt > best[0]):
                 best = (cnt, total)
-        return best
-    except Exception:
-        return None
+        if best:
+            res.update(count=best[0], size=best[1], state="ok")
+        else:
+            res["state"] = "empty"
+        return res
+    except Exception as e:
+        res["state"] = _db_err_kind(str(e))
+        res["error"] = str(e)[:200]
+        # WAL 库只读打开时需要在同目录建 -shm；目录不可写会报
+        # "attempt to write a readonly database"，与文件权限无关，补一句说明。
+        if res["state"] == "denied":
+            try:
+                if not os.access(os.path.dirname(db_path), os.W_OK):
+                    res["error"] += "（WAL 模式只读打开需要数据库所在目录可写，用于建 -shm 文件）"
+            except Exception:
+                pass
+        return res
     finally:
         try:
             conn.close()
@@ -10892,7 +11005,8 @@ def collect_app_stats():
             break
         item = {"id": a["id"], "name": a["name"], "appid": a["appid"],
                 "installed": False, "data_size": 0,
-                "media_count": None, "media_size": 0, "note": ""}
+                "media_count": None, "media_size": 0, "note": "",
+                "media_state": "", "media_error": "", "media_db": "", "media_fix": ""}
         dirs = _app_dirs(a["appid"])
         if not dirs:
             apps.append(item)
@@ -10900,6 +11014,8 @@ def collect_app_stats():
         item["installed"] = True
         item["data_size"] = sum(_dir_size_fast(d, secs=max(1, min(4, int(deadline - time.time())))) for d in dirs)
         # 只读数据库统计媒体条目（相册 photo.db、影视 / 音乐库）
+        # 某个候选库读不到（权限）时继续试其它候选，全部失败后再按 state 给提示。
+        denied, empty = None, None
         for d in dirs:
             if time.time() > deadline:
                 break
@@ -10907,13 +11023,28 @@ def collect_app_stats():
                 if time.time() > deadline:
                     break
                 st = _read_app_db_stats(dbp)
-                if st and st[0]:
-                    item["media_count"] = st[0]
-                    item["media_size"] = st[1]
+                if st["state"] == "ok" and st["count"]:
+                    item["media_count"] = st["count"]
+                    item["media_size"] = st["size"]
+                    item["media_state"] = "ok"
+                    item["media_db"] = dbp
                     item["note"] = os.path.basename(os.path.dirname(dbp)) or os.path.basename(dbp)
                     break
+                if st["state"] == "denied" and denied is None:
+                    denied = st
+                elif st["state"] == "empty" and empty is None:
+                    empty = st
             if item["media_count"]:
                 break
+        if item["media_count"] is None and denied is not None:
+            # 有库但读不到：与「没找到库」必须分开提示，否则用户会以为影视没装（Issue #65）
+            item["media_state"] = "denied"
+            item["media_db"] = denied["path"]
+            item["media_error"] = denied["error"]
+            item["media_fix"] = _media_db_fix_cmd(denied["path"])
+        elif item["media_count"] is None and empty is not None:
+            item["media_state"] = "empty"
+            item["media_db"] = empty["path"]
         apps.append(item)
     return apps
 
@@ -17465,19 +17596,25 @@ def sync_launcher_db(mode=None, port=None):
                      % (lit(mode), lit(launch)))
                 changed.append("entry.open_type")
         if port is not None:
-            # 应用中心库 url/default_url 形如 http://${host}:<port>/（保留原协议；
-            # 反代等非端口型地址不匹配则不动）
+            # 应用中心库 url/default_url 规范形如 http://${host}:<port>/（保留原协议）。
+            # 2.42.42-44 的网关残留同步曾把 db 污染成 http://${host}/app/fnmonitor/
+            # 与 entry.url 的 path=/app/fnmonitor/ + port=""，旧正则只匹配带端口的地址
+            # 不会复位（issue #64 追加）。这里统一按规范值比对，偏离即复位。
             cur = psql("appcenter",
-                       "SELECT COALESCE((SELECT url FROM app_service WHERE service_name = %s), '');"
+                       "SELECT COALESCE(url, ''), COALESCE(default_url, '') "
+                       "FROM app_service WHERE service_name = %s LIMIT 1;"
                        % lit(launch))
-            m = re.match(r"^([a-z]+)://\$\{host\}:(\d+)/$", cur or "")
-            if m and int(m.group(2)) != port:
-                new_url = "%s://${host}:%d/" % (m.group(1), port)
+            cur_url, _, cur_default = cur.partition("|")
+            m = re.match(r"^([a-z]+)://", cur_url or "")
+            scheme = m.group(1) if m else "http"
+            want_url = "%s://${host}:%d/" % (scheme, port)
+            if cur_url and (cur_url != want_url or cur_default != want_url):
                 psql("appcenter",
                      "UPDATE app_service SET url = %s, default_url = %s WHERE service_name = %s;"
-                     % (lit(new_url), lit(new_url), lit(launch)))
+                     % (lit(want_url), lit(want_url), lit(launch)))
                 changed.append("app_service.url")
-            # 桌面入口表 url 为 JSON（protocol/port/path），桌面据此拼出完整地址
+            # 桌面入口表 url 为 JSON（protocol/port/path），桌面据此拼出完整地址；
+            # 被污染的 path=/app/fnmonitor/、port="" 也一并复位成根路径 + 本机端口。
             cur = psql("trim_sac",
                        "SELECT COALESCE((SELECT url FROM entry WHERE service_name = %s), '');"
                        % lit(launch))
@@ -17485,82 +17622,35 @@ def sync_launcher_db(mode=None, port=None):
                 eurl = json.loads(cur) if cur else {}
             except Exception:
                 eurl = {}
-            if isinstance(eurl, dict) and str(eurl.get("port") or "") != str(port):
+            if isinstance(eurl, dict) and (
+                    str(eurl.get("port") or "") != str(port)
+                    or str(eurl.get("path") or "/") != "/"):
                 new_eurl = json.dumps(
                     {"protocol": eurl.get("protocol") or "",
                      "port": str(port),
-                     "path": eurl.get("path") or "/"},
+                     "path": "/"},
                     separators=(",", ":"), ensure_ascii=False)
                 psql("trim_sac",
                      "UPDATE entry SET url = %s WHERE service_name = %s;"
                      % (lit(new_eurl), lit(launch)))
                 changed.append("entry.url")
-        # ---- 统一网关字段：fnOS 框架不自动从 ui/config 同步 gateway_socket /
-        # gateway_prefix 到 appcenter.app_service，必须应用自己写 SQL（参见
-        # fnOS 论坛 tid=67436）。这两行是网关真正生效的关键。
-        #
-        # 注意：必须用 fnOS 标准路径 /var/apps/<app>/target/<app>.sock，
-        # 不能用 TRIM_APPDEST 拼出的物理路径（fnOS 网关框架只认标准路径）。
-        gw_socket_path = "/var/apps/%s/target/fnmonitor.sock" % (
-            os.environ.get("TRIM_APPNAME", "fnmonitor.appstore"))
-        gw_prefix = "/app/fnmonitor"
+        # ---- 统一网关字段：只清除历史残留，不再主动写入（Issue #64）----
+        # 2.42.43 起改用 fnOS 标准反代（manifest service_port=8777 + ui/config
+        # 的 port 字段），运行期不再创建 unix socket。旧版本会把
+        # gateway_socket / gateway_prefix 写进 appcenter.app_service，
+        # fnOS 按它去连一个并不存在的 socket → 桌面图标 502。
+        # 这里只把残留字段清空，url / entry.url 一律不碰：/app/fnmonitor/
+        # 走标准反代即可，避免改动正在正常工作的路由。
         cur = psql("appcenter",
                    "SELECT COALESCE(gateway_socket, '') || '|' || COALESCE(gateway_prefix, '') "
-                   "|| '|' || COALESCE(url, '') "
                    "FROM app_service WHERE service_name = %s LIMIT 1;"
                    % lit(launch))
-        cur_socket, _, rest = (cur or "").partition("|")
-        cur_prefix, _, cur_url = rest.partition("|")
-        need = []
-        if cur_socket != gw_socket_path:
-            need.append("gateway_socket = %s" % lit(gw_socket_path))
-        if cur_prefix != gw_prefix:
-            need.append("gateway_prefix = %s" % lit(gw_prefix))
-        # 网关模式下 url 必须不带端口（fnOS 看到 :<port> 就绕开网关走 TCP 直连）
-        # 参考 fnOS 自带 fygo-browser / trim.fileversion 等应用的 url 格式
-        gw_url = "://${host}/app/fnmonitor/"
-        # 从当前 url 里抽协议头（有就保留，没有用 ://）
-        m = re.match(r"^([a-z]+)://", cur_url or "")
-        if m and cur_url != gw_url:
-            # 有明确协议头：改成带协议不带端口
-            new_url = "%s://${host}/app/fnmonitor/" % m.group(1)
-            if cur_url != new_url:
-                need.append("url = %s" % lit(new_url))
-                need.append("default_url = %s" % lit(new_url))
-        elif not m and cur_url != gw_url:
-            # 无协议头：用标准网关格式
-            need.append("url = %s" % lit(gw_url))
-            need.append("default_url = %s" % lit(gw_url))
-        if need:
+        cur_socket, _, cur_prefix = (cur or "").partition("|")
+        if cur_socket or cur_prefix:
             psql("appcenter",
-                 "UPDATE app_service SET %s WHERE service_name = %s;"
-                 % (", ".join(need), lit(launch)))
-            changed.append("app_service." + "、".join(n.split("=")[0].strip() for n in need))
-        # 商店版：trim_sac.entry.url JSON 必须指向网关前缀（path=/app/fnmonitor/，
-        # 无端口），否则桌面会话按旧 port 拼 http://IP:<port>/ 变砖，或按 path=/
-        # 拼地址与注册的反代路径对不上 → 登录后访问 /app/fnmonitor/ 404。
-        if APPSTORE_MODE:
-            cur = psql("trim_sac",
-                       "SELECT COALESCE((SELECT url FROM entry WHERE service_name = %s), '');"
-                       % lit(launch))
-            try:
-                eurl = json.loads(cur) if cur else {}
-            except Exception:
-                eurl = {}
-            if not isinstance(eurl, dict):
-                eurl = {}
-            need_eurl = (str(eurl.get("port") or "") != ""
-                         or str(eurl.get("path") or "") != (gw_prefix + "/"))
-            if need_eurl:
-                new_eurl = json.dumps(
-                    {"protocol": "",
-                     "port": "",
-                     "path": gw_prefix + "/"},
-                    separators=(",", ":"), ensure_ascii=False)
-                psql("trim_sac",
-                     "UPDATE entry SET url = %s WHERE service_name = %s;"
-                     % (lit(new_eurl), lit(launch)))
-                changed.append("entry.url(网关路径)")
+                 "UPDATE app_service SET gateway_socket = '', gateway_prefix = '' "
+                 "WHERE service_name = %s;" % lit(launch))
+            changed.append("app_service(清除网关残留)")
     except Exception as e:
         return False, "桌面入口数据库同步失败: %s" % e
     if changed:

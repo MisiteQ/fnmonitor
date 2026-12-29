@@ -586,7 +586,7 @@ const SHEETS = {
     },
   },
   notifyguide: {
-    icon: () => 'bell', title: () => '推送渠道设置指南', sub: () => '9 种渠道的配置方法与消息模板',
+    icon: () => 'bell', title: () => '推送渠道设置指南', sub: () => '10 种渠道的配置方法与消息模板',
     build(b) {
       const chs = [
         { name: '邮件（SMTP）', icon: 'mail', key: ['SMTP 服务器', '发件账号', '授权码（非登录密码）', '收件人'], get: '邮箱网页端 → 设置 → 开启 SMTP 服务 → 生成授权码' },
@@ -596,6 +596,7 @@ const SHEETS = {
         { name: '飞书群机器人', icon: 'chat', key: ['Webhook 地址', '加签密钥 / 关键词（按需）'], get: '群设置 → 群机器人 → 添加机器人 → 自定义 → 复制 Webhook；安全设置选了签名校验或自定义关键词就把对应值填上' },
         { name: 'Bark', icon: 'bell', key: ['推送地址'], get: 'iOS 安装 Bark App → 首页复制服务器地址（api.day.app/xxx）' },
         { name: 'PushPlus', icon: 'send', key: ['Token'], get: 'pushplus.plus 微信扫码登录 → 发送消息页复制 Token' },
+        { name: 'WxPusher', icon: 'bell', key: ['个人推送令牌（SPT_ 开头）'], get: '在 WxPusher 获取个人推送令牌，默认仅提醒查看面板' },
         { name: '通用 Webhook', icon: 'link', key: ['URL', '可选 method/headers/body 模板'], get: '自行搭建的接收端；默认 POST JSON {"title","content"}' },
         { name: '企业微信应用', icon: 'chat', key: ['CorpID', 'Secret', 'AgentId', '接收人（默认 @all）'], get: 'work.weixin.qq.com → 应用管理 → 自建应用 → 获取 CorpID/Secret/AgentId' },
       ];

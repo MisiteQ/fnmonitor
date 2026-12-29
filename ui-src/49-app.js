@@ -176,9 +176,17 @@ function blockedPage(msg) {
     const c = cfg && (cfg.config || cfg);
     if (!c || c.open_mode !== 'url') return;
     try { if (sessionStorage.getItem('__fnm_stay_iframe') === '1') return; } catch (e) { /* ignore */ }
+    // 自动打开成功就不打扰：window.open 带 noopener 时按规范恒返回 null，
+    // 无法判断是否真的打开了新标签页，所以这里不带 noopener，拿到窗口句柄后
+    // 再手动切断 opener（等价隔离效果）。只有被浏览器/父框架拦截（返回 null）
+    // 时才弹卡片兜底，避免「已经开了新标签页还多弹一张引导卡」。
     let popped = null;
-    try { popped = window.open(location.href, '_blank', 'noopener'); } catch (e) { popped = null; }
-    const el = mount(`<div class="fullmask" id="openmodeMask"><div class="card fm-card"><div class="fm-ico">${ic('ext', 'i-lg')}</div><h2>已选择「独立网页」模式</h2><p>${popped ? '页面已在浏览器新标签页打开，本窗口可以关闭。' : '本页面将在浏览器新标签页中打开，以获得完整浏览器能力（全屏 / 下载 / 插件）。'}</p><div class="fm-btns"><button class="btn primary" type="button" data-o="1">${ic('ext')}在浏览器新标签页打开</button><button class="btn" type="button" data-s="1">仍在此窗口查看</button></div><p class="faint" style="font-size:12px;margin-top:14px">切换打开方式：设置 → 服务 → 飞牛桌面打开方式</p></div></div>`);
+    try { popped = window.open(location.href, '_blank'); } catch (e) { popped = null; }
+    if (popped) {
+      try { popped.opener = null; } catch (e) { /* 跨域时忽略 */ }
+      return;
+    }
+    const el = mount(`<div class="fullmask" id="openmodeMask"><div class="card fm-card"><div class="fm-ico">${ic('ext', 'i-lg')}</div><h2>已选择「独立网页」模式</h2><p>浏览器拦截了自动打开的新标签页，请手动打开以获得完整浏览器能力（全屏 / 下载 / 插件）。</p><div class="fm-btns"><button class="btn primary" type="button" data-o="1">${ic('ext')}在浏览器新标签页打开</button><button class="btn" type="button" data-s="1">仍在此窗口查看</button></div><p class="faint" style="font-size:12px;margin-top:14px">切换打开方式：设置 → 服务 → 飞牛桌面打开方式</p></div></div>`);
     el.querySelector('[data-o]').onclick = () => { try { window.open(location.href, '_blank', 'noopener'); } catch (e) { /* ignore */ } };
     el.querySelector('[data-s]').onclick = () => { try { sessionStorage.setItem('__fnm_stay_iframe', '1'); } catch (e) { /* ignore */ } el.remove(); };
     document.body.append(el);

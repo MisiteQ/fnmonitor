@@ -596,6 +596,9 @@ function renderNotify(card) {
       { key: 'topic', label: '群组编码', type: 'text', mono: true, placeholder: '群组 topic', advanced: true },
       { key: 'option', label: '渠道配置', type: 'text', mono: true, placeholder: '渠道配置编码', advanced: true, hint: 'webhook/cp/mail/qq 渠道需填' },
     ]},
+    wxpusher: { color: '#16966b', fields: [
+      { key: 'spt', label: '个人推送令牌', type: 'password', secret: true, mono: true, placeholder: 'SPT_…', hint: '在 WxPusher 获取个人推送令牌。默认只提醒查看面板，使用标题或正文占位符会将对应内容发送到 WxPusher。' },
+    ]},
     webhook: { color: '#8e44ad', fields: [
       { key: 'url', label: 'Webhook 地址', type: 'password', secret: true, mono: true, placeholder: 'https://your-server.com/webhook', hint: '默认 POST JSON {title, content}，可在下方自定义' },
       { key: 'method', label: '请求方法', type: 'seg', options: [['POST', 'POST'], ['GET', 'GET'], ['PUT', 'PUT']], advanced: true },
@@ -615,7 +618,7 @@ function renderNotify(card) {
   };
   const TPL_HINT = '留空用默认格式。可用占位符：{title}=告警标题，{content}=告警正文，{text}=正文别名，{time}=当前时间';
   const TYPE_LABELS = { mail: '邮件', sct: 'Server酱', wechat: '企业微信群机器人', dingtalk: '钉钉群机器人',
-    feishu: '飞书群机器人', bark: 'Bark', pushplus: 'PushPlus', webhook: '通用 Webhook', wecom_app: '企业微信应用' };
+    feishu: '飞书群机器人', bark: 'Bark', pushplus: 'PushPlus', wxpusher: 'WxPusher', webhook: '通用 Webhook', wecom_app: '企业微信应用' };
   // 状态：channels 是可变数组，每项 {id,type,name,enabled,config:{...}}
   let f = { channels: [], hw_enabled: 0, hw_time: '08:00', notify_title_prefix: '飞牛监控',
     notify_dnd_enabled: 0, notify_dnd_start: '23:00', notify_dnd_end: '08:00', notify_minimal: 0,
@@ -990,7 +993,7 @@ function renderNotify(card) {
       // 保存后清空本地的保密字段值（后端不回传，留空表示不修改）
       f.channels.forEach(c => {
         const secrets = { mail: ['password'], sct: ['key'], wechat: ['url'], dingtalk: ['url', 'secret'],
-          feishu: ['url'], bark: ['url'], pushplus: ['token'], webhook: ['url'], wecom_app: ['corp_secret'] }[c.type] || [];
+          feishu: ['url'], bark: ['url'], pushplus: ['token'], wxpusher: ['spt'], webhook: ['url'], wecom_app: ['corp_secret'] }[c.type] || [];
         secrets.forEach(s => { c.config[s] = ''; });
       });
       renderAll();
@@ -1698,7 +1701,7 @@ function renderUpdate(card) {
 function renderAbout(card) {
   card.innerHTML = `<div class="about"><div class="brand-mark">${ic('logo')}</div><h4>飞牛监控 fnMonitor</h4><p>为飞牛 fnOS 打造的本地系统监控 · <span data-ref="v">v--</span></p>
     <p class="faint" style="margin-top:2px">纯本地运行 · 历史记录、界面设置与配置都保存在 NAS 的程序数据目录中，与访问用的电脑无关</p>
-    <p class="about-credit">作者 <a href="https://github.com/MisiteQ" target="_blank" rel="noopener noreferrer">Misite齊（@MisiteQ）</a> · 项目 <a href="https://github.com/MisiteQ/fnmonitor" target="_blank" rel="noopener noreferrer">github.com/MisiteQ/fnmonitor</a><br>界面与功能贡献 <a href="https://github.com/iqiuzixuan" target="_blank" rel="noopener noreferrer">iqiuzixuan</a>、<a href="https://github.com/ttkl9559-cell" target="_blank" rel="noopener noreferrer">ttkl9559-cell</a>、<a href="https://github.com/mhduiy" target="_blank" rel="noopener noreferrer">mhduiy</a><br>通知推送架构参考 <a href="https://github.com/Sunanang/FNMessageBots" target="_blank" rel="noopener noreferrer">Sunanang/FNMessageBots</a>，致谢作者 Sunanang</p>
+    <p class="about-credit">作者 <a href="https://github.com/MisiteQ" target="_blank" rel="noopener noreferrer">Misite齊（@MisiteQ）</a> · 项目 <a href="https://github.com/MisiteQ/fnmonitor" target="_blank" rel="noopener noreferrer">github.com/MisiteQ/fnmonitor</a><br>界面与功能贡献 <a href="https://github.com/iqiuzixuan" target="_blank" rel="noopener noreferrer">iqiuzixuan</a>、<a href="https://github.com/ttkl9559-cell" target="_blank" rel="noopener noreferrer">ttkl9559-cell</a>、<a href="https://github.com/mhduiy" target="_blank" rel="noopener noreferrer">mhduiy</a>、<a href="https://github.com/cicdworker" target="_blank" rel="noopener noreferrer">cicdworker</a><br>通知推送架构参考 <a href="https://github.com/Sunanang/FNMessageBots" target="_blank" rel="noopener noreferrer">Sunanang/FNMessageBots</a>，致谢作者 Sunanang</p>
     <div style="display:flex;gap:8px;justify-content:center;margin-top:20px;flex-wrap:wrap"><a class="btn" href="https://github.com/MisiteQ/fnmonitor" target="_blank" rel="noopener noreferrer">${ic('ext')}项目主页</a><a class="btn" href="https://github.com/MisiteQ/fnmonitor/issues" target="_blank" rel="noopener noreferrer">${ic('help')}问题反馈</a><a class="btn" href="https://github.com/MisiteQ/fnmonitor/releases/latest" target="_blank" rel="noopener noreferrer">${ic('download')}版本发布</a><button class="btn" type="button" data-sheet="keys">${ic('key')}快捷键</button></div>
     <p class="st-crit" style="margin-top:14px" data-ref="upd" hidden></p></div>`;
   const x = collect(card);

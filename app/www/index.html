@@ -1374,6 +1374,7 @@ dd .diag-link{margin:0;height:24px}
 .ch-group[data-ch="feishu"] .ch-name::before{background:#3370ff}
 .ch-group[data-ch="bark"] .ch-name::before{background:#ff7a00}
 .ch-group[data-ch="pushplus"] .ch-name::before{background:#f5a623}
+.ch-group[data-ch="wxpusher"] .ch-name::before{background:#16966b}
 .ch-group[data-ch="webhook"] .ch-name::before{background:#8e44ad}
 .ch-group[data-ch="wecom_app"] .ch-name::before{background:#00d4b4}
 .ch-group .ch-advanced{display:none}
@@ -4047,7 +4048,7 @@ b.innerHTML = `<div class="card"><div class="keys">${k.map(([a, d]) => `<span>${
 },
 },
 notifyguide: {
-icon: () => 'bell', title: () => '推送渠道设置指南', sub: () => '9 种渠道的配置方法与消息模板',
+icon: () => 'bell', title: () => '推送渠道设置指南', sub: () => '10 种渠道的配置方法与消息模板',
 build(b) {
 const chs = [
 { name: '邮件（SMTP）', icon: 'mail', key: ['SMTP 服务器', '发件账号', '授权码（非登录密码）', '收件人'], get: '邮箱网页端 → 设置 → 开启 SMTP 服务 → 生成授权码' },
@@ -4057,6 +4058,7 @@ const chs = [
 { name: '飞书群机器人', icon: 'chat', key: ['Webhook 地址', '加签密钥 / 关键词（按需）'], get: '群设置 → 群机器人 → 添加机器人 → 自定义 → 复制 Webhook；安全设置选了签名校验或自定义关键词就把对应值填上' },
 { name: 'Bark', icon: 'bell', key: ['推送地址'], get: 'iOS 安装 Bark App → 首页复制服务器地址（api.day.app/xxx）' },
 { name: 'PushPlus', icon: 'send', key: ['Token'], get: 'pushplus.plus 微信扫码登录 → 发送消息页复制 Token' },
+{ name: 'WxPusher', icon: 'bell', key: ['个人推送令牌（SPT_ 开头）'], get: '在 WxPusher 获取个人推送令牌，默认仅提醒查看面板' },
 { name: '通用 Webhook', icon: 'link', key: ['URL', '可选 method/headers/body 模板'], get: '自行搭建的接收端；默认 POST JSON {"title","content"}' },
 { name: '企业微信应用', icon: 'chat', key: ['CorpID', 'Secret', 'AgentId', '接收人（默认 @all）'], get: 'work.weixin.qq.com → 应用管理 → 自建应用 → 获取 CorpID/Secret/AgentId' },
 ];
@@ -4732,7 +4734,7 @@ const list = (S.apps && S.apps.apps) || (o && o.apps); if (!list) return;
 const sig = JSON.stringify(list); if (m.sig === sig) return; m.sig = sig;
 m.x.body.innerHTML = list.length ? `<div class="grid g-3">${list.map(a => `<div class="card app-card ${a.installed ? '' : 'off'}"><div class="app-top"><span class="app-ico">${ic(APP_ICO[a.id] || 'box')}</span><div style="flex:1;min-width:0"><b style="font-size:16px;font-weight:600">${esc(a.name)}</b><div class="sub mono ell">${esc(a.appid)}</div></div>${a.installed ? '<span class="pill ok"><span class="dot"></span>已安装</span>' : '<span class="pill">未安装</span>'}</div>
 <div class="app-stats"><div><div class="eyebrow">数据占用</div><div class="num">${a.installed ? esc(F.bytes(a.data_size)[0]) + `<span class="unit" style="font-size:12px">${esc(F.bytes(a.data_size)[1])}</span>` : '--'}</div></div><div><div class="eyebrow">媒体条目</div><div class="num">${a.media_count != null ? esc(a.media_count >= 10000 ? (a.media_count / 10000).toFixed(1) : Number(a.media_count).toLocaleString()) + (a.media_count >= 10000 ? '<span class="unit" style="font-size:12px">万</span>' : '') : '--'}</div></div><div><div class="eyebrow">媒体占用</div><div class="num">${a.media_count != null ? esc(F.bytes(a.media_size)[0]) + `<span class="unit" style="font-size:12px">${esc(F.bytes(a.media_size)[1])}</span>` : '--'}</div></div></div>
-${a.note ? `<p class="sub" style="margin:16px 0 0">统计来源：<span class="mono">${esc(a.note)}</span></p>` : !a.installed ? '<p class="sub" style="margin:16px 0 0">未在本机检测到该应用。</p>' : a.media_count == null ? '<p class="sub" style="margin:16px 0 0">未找到可读取的媒体库数据库。</p>' : ''}</div>`).join('')}</div>` : `<div class="card pad">${emptyHTML('暂无内置应用数据')}</div>`;
+${a.note ? `<p class="sub" style="margin:16px 0 0">统计来源：<span class="mono">${esc(a.note)}</span></p>` : !a.installed ? '<p class="sub" style="margin:16px 0 0">未在本机检测到该应用。</p>' : a.media_count == null ? (a.media_state === 'denied' ? `<div class="note warn" style="margin:14px 0 0">${ic('shield')}<span><b>媒体库数据库存在，但应用用户无权读取</b><br><span class="faint">${esc(a.media_error || '权限被拒绝')}${a.media_db ? `　路径：<span class="mono">${esc(a.media_db)}</span>` : ''}</span>${a.media_fix ? `<br><span class="faint">该授权只在本次生效，第三方应用重启后可能再次失效。需要时可在 SSH 执行：</span><code style="display:block;margin-top:6px;padding:8px;background:var(--card-2);border-radius:6px;font-size:12px;word-break:break-all;white-space:pre-wrap">${esc(a.media_fix)}</code>` : ''}</span></div>` : a.media_state === 'empty' ? '<p class="sub" style="margin:16px 0 0">数据库已找到，但里面没有可识别的媒体条目表。</p>' : '<p class="sub" style="margin:16px 0 0">未找到可读取的媒体库数据库。</p>') : ''}</div>`).join('')}</div>` : `<div class="card pad">${emptyHTML('暂无内置应用数据')}</div>`;
 const ins = list.filter(a => a.installed);
 setHTML(m.r.dek, ins.length ? `${ins.map(a => esc(a.name)).join('、')} 已安装${ins.some(a => a.media_count != null) ? `，媒体共 ${F.bytesStr(ins.reduce((s, a) => s + (+a.media_size || 0), 0))}` : ''}。统计每 10 分钟后台更新一次。` : '本机未安装相册 / 影视 / 音乐。');
 },
@@ -5521,6 +5523,9 @@ pushplus: { color: '#f5a623', fields: [
 { key: 'topic', label: '群组编码', type: 'text', mono: true, placeholder: '群组 topic', advanced: true },
 { key: 'option', label: '渠道配置', type: 'text', mono: true, placeholder: '渠道配置编码', advanced: true, hint: 'webhook/cp/mail/qq 渠道需填' },
 ]},
+wxpusher: { color: '#16966b', fields: [
+{ key: 'spt', label: '个人推送令牌', type: 'password', secret: true, mono: true, placeholder: 'SPT_…', hint: '在 WxPusher 获取个人推送令牌。默认只提醒查看面板，使用标题或正文占位符会将对应内容发送到 WxPusher。' },
+]},
 webhook: { color: '#8e44ad', fields: [
 { key: 'url', label: 'Webhook 地址', type: 'password', secret: true, mono: true, placeholder: 'https://your-server.com/webhook', hint: '默认 POST JSON {title, content}，可在下方自定义' },
 { key: 'method', label: '请求方法', type: 'seg', options: [['POST', 'POST'], ['GET', 'GET'], ['PUT', 'PUT']], advanced: true },
@@ -5540,7 +5545,7 @@ wecom_app: { color: '#00d4b4', fields: [
 };
 const TPL_HINT = '留空用默认格式。可用占位符：{title}=告警标题，{content}=告警正文，{text}=正文别名，{time}=当前时间';
 const TYPE_LABELS = { mail: '邮件', sct: 'Server酱', wechat: '企业微信群机器人', dingtalk: '钉钉群机器人',
-feishu: '飞书群机器人', bark: 'Bark', pushplus: 'PushPlus', webhook: '通用 Webhook', wecom_app: '企业微信应用' };
+feishu: '飞书群机器人', bark: 'Bark', pushplus: 'PushPlus', wxpusher: 'WxPusher', webhook: '通用 Webhook', wecom_app: '企业微信应用' };
 let f = { channels: [], hw_enabled: 0, hw_time: '08:00', notify_title_prefix: '飞牛监控',
 notify_dnd_enabled: 0, notify_dnd_start: '23:00', notify_dnd_end: '08:00', notify_minimal: 0,
 report_enabled: 0, report_detail: 'detail',
@@ -5872,7 +5877,7 @@ if (!j || !j.ok) throw new Error((j && j.error) || '未知错误');
 NB = Object.assign(await loadNotify(true), { last: (NB || {}).last || {} });
 f.channels.forEach(c => {
 const secrets = { mail: ['password'], sct: ['key'], wechat: ['url'], dingtalk: ['url', 'secret'],
-feishu: ['url'], bark: ['url'], pushplus: ['token'], webhook: ['url'], wecom_app: ['corp_secret'] }[c.type] || [];
+feishu: ['url'], bark: ['url'], pushplus: ['token'], wxpusher: ['spt'], webhook: ['url'], wecom_app: ['corp_secret'] }[c.type] || [];
 secrets.forEach(s => { c.config[s] = ''; });
 });
 renderAll();
@@ -6520,7 +6525,7 @@ draw();
 function renderAbout(card) {
 card.innerHTML = `<div class="about"><div class="brand-mark">${ic('logo')}</div><h4>飞牛监控 fnMonitor</h4><p>为飞牛 fnOS 打造的本地系统监控 · <span data-ref="v">v--</span></p>
 <p class="faint" style="margin-top:2px">纯本地运行 · 历史记录、界面设置与配置都保存在 NAS 的程序数据目录中，与访问用的电脑无关</p>
-<p class="about-credit">作者 <a href="https://github.com/MisiteQ" target="_blank" rel="noopener noreferrer">Misite齊（@MisiteQ）</a> · 项目 <a href="https://github.com/MisiteQ/fnmonitor" target="_blank" rel="noopener noreferrer">github.com/MisiteQ/fnmonitor</a><br>界面与功能贡献 <a href="https://github.com/iqiuzixuan" target="_blank" rel="noopener noreferrer">iqiuzixuan</a>、<a href="https://github.com/ttkl9559-cell" target="_blank" rel="noopener noreferrer">ttkl9559-cell</a>、<a href="https://github.com/mhduiy" target="_blank" rel="noopener noreferrer">mhduiy</a><br>通知推送架构参考 <a href="https://github.com/Sunanang/FNMessageBots" target="_blank" rel="noopener noreferrer">Sunanang/FNMessageBots</a>，致谢作者 Sunanang</p>
+<p class="about-credit">作者 <a href="https://github.com/MisiteQ" target="_blank" rel="noopener noreferrer">Misite齊（@MisiteQ）</a> · 项目 <a href="https://github.com/MisiteQ/fnmonitor" target="_blank" rel="noopener noreferrer">github.com/MisiteQ/fnmonitor</a><br>界面与功能贡献 <a href="https://github.com/iqiuzixuan" target="_blank" rel="noopener noreferrer">iqiuzixuan</a>、<a href="https://github.com/ttkl9559-cell" target="_blank" rel="noopener noreferrer">ttkl9559-cell</a>、<a href="https://github.com/mhduiy" target="_blank" rel="noopener noreferrer">mhduiy</a>、<a href="https://github.com/cicdworker" target="_blank" rel="noopener noreferrer">cicdworker</a><br>通知推送架构参考 <a href="https://github.com/Sunanang/FNMessageBots" target="_blank" rel="noopener noreferrer">Sunanang/FNMessageBots</a>，致谢作者 Sunanang</p>
 <div style="display:flex;gap:8px;justify-content:center;margin-top:20px;flex-wrap:wrap"><a class="btn" href="https://github.com/MisiteQ/fnmonitor" target="_blank" rel="noopener noreferrer">${ic('ext')}项目主页</a><a class="btn" href="https://github.com/MisiteQ/fnmonitor/issues" target="_blank" rel="noopener noreferrer">${ic('help')}问题反馈</a><a class="btn" href="https://github.com/MisiteQ/fnmonitor/releases/latest" target="_blank" rel="noopener noreferrer">${ic('download')}版本发布</a><button class="btn" type="button" data-sheet="keys">${ic('key')}快捷键</button></div>
 <p class="st-crit" style="margin-top:14px" data-ref="upd" hidden></p></div>`;
 const x = collect(card);
@@ -6935,8 +6940,12 @@ const c = cfg && (cfg.config || cfg);
 if (!c || c.open_mode !== 'url') return;
 try { if (sessionStorage.getItem('__fnm_stay_iframe') === '1') return; } catch (e) { /* ignore */ }
 let popped = null;
-try { popped = window.open(location.href, '_blank', 'noopener'); } catch (e) { popped = null; }
-const el = mount(`<div class="fullmask" id="openmodeMask"><div class="card fm-card"><div class="fm-ico">${ic('ext', 'i-lg')}</div><h2>已选择「独立网页」模式</h2><p>${popped ? '页面已在浏览器新标签页打开，本窗口可以关闭。' : '本页面将在浏览器新标签页中打开，以获得完整浏览器能力（全屏 / 下载 / 插件）。'}</p><div class="fm-btns"><button class="btn primary" type="button" data-o="1">${ic('ext')}在浏览器新标签页打开</button><button class="btn" type="button" data-s="1">仍在此窗口查看</button></div><p class="faint" style="font-size:12px;margin-top:14px">切换打开方式：设置 → 服务 → 飞牛桌面打开方式</p></div></div>`);
+try { popped = window.open(location.href, '_blank'); } catch (e) { popped = null; }
+if (popped) {
+try { popped.opener = null; } catch (e) { /* 跨域时忽略 */ }
+return;
+}
+const el = mount(`<div class="fullmask" id="openmodeMask"><div class="card fm-card"><div class="fm-ico">${ic('ext', 'i-lg')}</div><h2>已选择「独立网页」模式</h2><p>浏览器拦截了自动打开的新标签页，请手动打开以获得完整浏览器能力（全屏 / 下载 / 插件）。</p><div class="fm-btns"><button class="btn primary" type="button" data-o="1">${ic('ext')}在浏览器新标签页打开</button><button class="btn" type="button" data-s="1">仍在此窗口查看</button></div><p class="faint" style="font-size:12px;margin-top:14px">切换打开方式：设置 → 服务 → 飞牛桌面打开方式</p></div></div>`);
 el.querySelector('[data-o]').onclick = () => { try { window.open(location.href, '_blank', 'noopener'); } catch (e) { /* ignore */ } };
 el.querySelector('[data-s]').onclick = () => { try { sessionStorage.setItem('__fnm_stay_iframe', '1'); } catch (e) { /* ignore */ } el.remove(); };
 document.body.append(el);
